@@ -21,8 +21,8 @@ can obtain one at https://opensource.org/license/CDDL-1.0.
 namespace yui = yuika;
 
 
-static constexpr int CHANGED_AREAS_NO = 8;
-struct ChangedAreas
+static constexpr int CHANGED_RECTS_NO = 8;
+struct ChangedRects
 {
 	SDL_FRect rect;
 	float life;
@@ -42,8 +42,8 @@ struct App
 	yui::Screen screen;
 	yui::Vector window_size;
 
-	ChangedAreas changed_areas[CHANGED_AREAS_NO];
-	int changed_areas_cursor;
+	ChangedRects changed_rects[CHANGED_RECTS_NO];
+	int changed_rects_cursor;
 };
 
 
@@ -105,8 +105,8 @@ SDL_AppResult SDL_AppInit(void** app_raw, int, char**)
 
 	UiFrontend::CreateUi(app->screen.GetRoot());
 
-	memset(app->changed_areas, 0, sizeof(ChangedAreas) * static_cast<size_t>(CHANGED_AREAS_NO));
-	app->changed_areas_cursor = 0;
+	memset(app->changed_rects, 0, sizeof(ChangedRects) * static_cast<size_t>(CHANGED_RECTS_NO));
+	app->changed_rects_cursor = 0;
 
 	SDL_SetRenderDrawBlendMode(app->renderer, SDL_BLENDMODE_BLEND);
 
@@ -156,15 +156,15 @@ SDL_AppResult SDL_AppIterate(void* app_raw)
 	int stride = 0;
 	if (SDL_LockTexture(app->texture, nullptr, &pixels, &stride) == true)
 	{
-		const yui::Rect changed_area = app->screen.Draw(app->window_size, reinterpret_cast<uint32_t*>(pixels));
-		if (changed_area.size.x > 0 || changed_area.size.y > 0)
+		const yui::Rect changed_rect = app->screen.Draw(app->window_size, reinterpret_cast<uint32_t*>(pixels));
+		if (changed_rect.size.x > 0 || changed_rect.size.y > 0)
 		{
-			ChangedAreas* a = app->changed_areas + app->changed_areas_cursor;
-			app->changed_areas_cursor = (app->changed_areas_cursor + 1) % CHANGED_AREAS_NO;
-			a->rect.x = static_cast<float>(changed_area.pos.x);
-			a->rect.y = static_cast<float>(changed_area.pos.y);
-			a->rect.w = static_cast<float>(changed_area.size.x);
-			a->rect.h = static_cast<float>(changed_area.size.y);
+			ChangedRects* a = app->changed_rects + app->changed_rects_cursor;
+			app->changed_rects_cursor = (app->changed_rects_cursor + 1) % CHANGED_RECTS_NO;
+			a->rect.x = static_cast<float>(changed_rect.pos.x);
+			a->rect.y = static_cast<float>(changed_rect.pos.y);
+			a->rect.w = static_cast<float>(changed_rect.size.x);
+			a->rect.h = static_cast<float>(changed_rect.size.y);
 			a->life = 0.75f;
 			a->r = static_cast<uint8_t>(SDL_rand(256 - 32) + 32);
 			a->g = static_cast<uint8_t>(SDL_rand(256 - 32) + 32);
@@ -183,7 +183,7 @@ SDL_AppResult SDL_AppIterate(void* app_raw)
 
 	if (false)
 	{
-		for (ChangedAreas* a = app->changed_areas; a < app->changed_areas + CHANGED_AREAS_NO; a += 1)
+		for (ChangedRects* a = app->changed_rects; a < app->changed_rects + CHANGED_RECTS_NO; a += 1)
 		{
 			SDL_SetRenderDrawColor(app->renderer, a->r, a->g, a->b, static_cast<uint8_t>(a->life * 255.0f));
 			SDL_RenderFillRect(app->renderer, &a->rect);

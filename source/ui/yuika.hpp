@@ -68,6 +68,15 @@ struct Rect
 		return {{x1, y1}, {x2 - x1, y2 - y1}};
 	}
 
+	Rect Intersection(Rect other) const
+	{
+		const int x1 = std::max(this->pos.x, other.pos.x);
+		const int y1 = std::max(this->pos.y, other.pos.y);
+		const int x2 = std::min(this->pos.x + this->size.x, other.pos.x + other.size.x);
+		const int y2 = std::min(this->pos.y + this->size.y, other.pos.y + other.size.y);
+		return {{x1, y1}, {std::max(0, x2 - x1), std::max(0, y2 - y1)}};
+	}
+
 	static Rect Inverse()
 	{
 		Rect ret;
@@ -123,7 +132,7 @@ class DrawApi : public LayoutApi
 	static constexpr Colour BEVEL_SHADOW = 0xFF404040;
 	static constexpr Colour BEVEL_LIGHT = WHITE;
 
-	virtual void SetHitArea(Rect rect) = 0;
+	virtual void SetHitRectangle(Rect rect) = 0;
 	virtual void DrawRectangle(Colour colour, Rect rect) = 0;
 	virtual void DrawCheckerBoardRectangle(Colour colour, Rect rect) = 0;
 
@@ -172,7 +181,7 @@ class Widget
 	// widgets themselves shouldn't call these
 
 	virtual void OnLayout(LayoutApi& api);
-	virtual void OnDraw(DrawApi& api, Rect allowed_draw_area);
+	virtual void OnDraw(DrawApi& api, Rect allowed_draw_rect);
 	virtual EventPropagation OnMouse(MouseGesture gesture, Vector cursor_pos, uint32_t& cookie, const Widget& target);
 
 	virtual Widget& SetStretch(bool x, bool y);
@@ -276,7 +285,7 @@ class Box : public Container
 	Widget& GetChild(size_t no) const override;
 	ChildInLayout GetChildInLayout(LayoutApi& api, size_t no, Vector size, Vector cursor) const override;
 	void OnLayout(LayoutApi& api) override;
-	void OnDraw(DrawApi& api, Rect allowed_draw_area) override;
+	void OnDraw(DrawApi& api, Rect allowed_draw_rect) override;
 
 	Box& SetWrap(bool);
 	bool GetWrap() const;
@@ -320,7 +329,7 @@ class Text : public Leaf
 {
   public:
 	Text(std::string text);
-	void OnDraw(DrawApi& api, Rect allowed_draw_area) override;
+	void OnDraw(DrawApi& api, Rect allowed_draw_rect) override;
 	void OnLayout(LayoutApi& api) override;
 
   private:
@@ -346,7 +355,7 @@ class Button : public Frame
 
 	Button(Style style = Style::Normal, EventPropagation default_propagation = EventPropagation::TakePlaceAsTarget);
 	Widget::ChildInLayout GetChildInLayout(LayoutApi& api, size_t, Vector size, Vector cursor) const override;
-	void OnDraw(DrawApi& api, Rect allowed_draw_area) override;
+	void OnDraw(DrawApi& api, Rect allowed_draw_rect) override;
 	EventPropagation OnMouse(MouseGesture gesture, Vector, uint32_t&, const Widget& target) override;
 
   protected:
@@ -384,6 +393,8 @@ class Screen
 	friend ScreenFriend; // :)
 
 	Vector m_size;
+	Rect m_clip;
+
 	uint32_t* m_out;
 	uint32_t m_dummy;
 
@@ -409,7 +420,7 @@ class Screen
 
 		// DrawWidget()
 		Rect last_draw_at;
-		Rect hit_area;
+		Rect hit_rect;
 
 		//
 		bool pressed_as_target : 1;
@@ -429,7 +440,8 @@ class Screen
 		int depth;
 
 		// DrawWidget()
-		Rect allowed_draw_area;
+		Rect allowed_draw_rect;
+		Rect clip_rect;
 	};
 
 	StackEntry m_stack[STACK_LEN];

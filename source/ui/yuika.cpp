@@ -68,30 +68,20 @@ class yuika::ScreenFriend
 	{
 	  public:
 		Screen* fwend;
-		struct Rect hit_area;
+		struct Rect hit_rect;
 
-		Rect ClipRect(Rect rect)
+		void SetHitRectangle(Rect rect) noexcept override
 		{
-			const int x = std::clamp(rect.pos.x, 0, fwend->m_size.x);
-			const int y = std::clamp(rect.pos.y, 0, fwend->m_size.y);
-			rect.size.x = (std::clamp(rect.pos.x + rect.size.x, 0, fwend->m_size.x) - x);
-			rect.size.y = (std::clamp(rect.pos.y + rect.size.y, 0, fwend->m_size.y) - y) * fwend->m_size.x;
-			rect.pos.x = x;
-			rect.pos.y = y;
-			return rect;
-		}
-
-		void SetHitArea(Rect rect) noexcept override
-		{
-			hit_area = rect; // If already set, we overwrite last one (TODO, validate and clamp area)
+			hit_rect = rect; // If already set, we overwrite last one (TODO, validate and clamp)
 		}
 
 		void DrawRectangle(Colour colour, Rect rect) noexcept override
 		{
-			rect = ClipRect(rect);
+			rect = rect.Intersection(Rect({{}, fwend->m_size}).Intersection(fwend->m_clip));
 
 			uint32_t* out = fwend->m_out + static_cast<size_t>(rect.pos.x + rect.pos.y * fwend->m_size.x);
-			for (uint32_t* row = out; row < out + rect.size.y; row += static_cast<size_t>(fwend->m_size.x))
+			for (uint32_t* row = out; row < out + static_cast<ptrdiff_t>(rect.size.y * fwend->m_size.x);
+			     row += static_cast<size_t>(fwend->m_size.x))
 			{
 				for (uint32_t* col = row; col < row + rect.size.x; col += 1)
 				{
@@ -102,12 +92,13 @@ class yuika::ScreenFriend
 
 		void DrawCheckerBoardRectangle(Colour colour, Rect rect) noexcept override
 		{
-			rect = ClipRect(rect);
+			rect = rect.Intersection(Rect({{}, fwend->m_size}).Intersection(fwend->m_clip));
 			uint8_t kiki = 0;
 			uint8_t boba = 0;
 
 			uint32_t* out = fwend->m_out + static_cast<size_t>(rect.pos.x + rect.pos.y * fwend->m_size.x);
-			for (uint32_t* row = out; row < out + rect.size.y; row += static_cast<size_t>(fwend->m_size.x))
+			for (uint32_t* row = out; row < out + static_cast<ptrdiff_t>(rect.size.y * fwend->m_size.x);
+			     row += static_cast<size_t>(fwend->m_size.x))
 			{
 				for (uint32_t* col = row; col < row + rect.size.x; col += 1)
 				{
@@ -179,7 +170,7 @@ class yuika::ScreenFriend
 				if (*c == ' ')
 					continue;
 
-				const auto clipped_rect = ClipRect(rect);
+				const auto clipped_rect = rect.Intersection(Rect({{}, fwend->m_size}).Intersection(fwend->m_clip));
 				const auto clip_diff_x = static_cast<size_t>(clipped_rect.pos.x - rect.pos.x);
 				const auto clip_diff_y = static_cast<size_t>(clipped_rect.pos.y - rect.pos.y);
 
@@ -189,7 +180,8 @@ class yuika::ScreenFriend
 
 				uint32_t* out =
 				    fwend->m_out + static_cast<size_t>(clipped_rect.pos.x + clipped_rect.pos.y * fwend->m_size.x);
-				for (uint32_t* row = out; row < out + clipped_rect.size.y; row += static_cast<size_t>(fwend->m_size.x))
+				for (uint32_t* row = out; row < out + static_cast<ptrdiff_t>(clipped_rect.size.y * fwend->m_size.x);
+				     row += static_cast<size_t>(fwend->m_size.x))
 				{
 					const uint8_t* in_col = in_row;
 
@@ -255,7 +247,7 @@ class yuika::ScreenFriend
 	};
 
 	static void DrawWidget(DrawApiImplementation& api, Widget* widget, Screen::MiniTreeEntry* mini,
-	                       Rect allowed_draw_area)
+	                       Rect allowed_draw_rect)
 	{
 		// Screen::CreateMiniTree() is the full version of this function
 
@@ -271,7 +263,8 @@ class yuika::ScreenFriend
 		{
 			Screen::StackEntry* stack_entry = api.fwend->m_stack + 0;
 			stack_entry->widget = widget;
-			stack_entry->allowed_draw_area = allowed_draw_area;
+			stack_entry->allowed_draw_rect = allowed_draw_rect;
+			stack_entry->clip_rect = allowed_draw_rect; // TODO
 			stack_entry->mini = mini;
 		}
 
@@ -281,16 +274,17 @@ class yuika::ScreenFriend
 			Screen::StackEntry stack_entry = api.fwend->m_stack[--cursor];
 
 			// Draw widget
-			api.hit_area = {};
-			stack_entry.widget->OnDraw(api, stack_entry.allowed_draw_area);
+			api.hit_rect = {};
+			api.fwend->m_clip = stack_entry.clip_rect;
+			stack_entry.widget->OnDraw(api, stack_entry.allowed_draw_rect);
 			stack_entry.widget->SetValidation(Widget::Validation::Draw, true);
 
 			// Update mini tree entry
 			if (stack_entry.mini != nullptr)
 			{
 				assert(stack_entry.mini->widget == stack_entry.widget); // Did the hack work?
-				stack_entry.mini->last_draw_at = stack_entry.allowed_draw_area;
-				stack_entry.mini->hit_area = api.hit_area;
+				stack_entry.mini->last_draw_at = stack_entry.allowed_draw_rect;
+				stack_entry.mini->hit_rect = api.hit_rect;
 			}
 
 			// Iterate children
@@ -298,11 +292,13 @@ class yuika::ScreenFriend
 			if (cursor + childs_no >= Screen::STACK_LEN)
 				throw 1; // TODO
 
+			auto name_things_is_hard = stack_entry.allowed_draw_rect;
+
 			cursor += childs_no;
 			for (size_t i = 0; i < childs_no; i += 1)
 			{
-				const auto [child, child_offset, child_size, next_offset] = stack_entry.widget->GetChildInLayout(
-				    api, i, stack_entry.allowed_draw_area.size, stack_entry.allowed_draw_area.pos);
+				const auto [child, child_offset, child_size, next_offset] =
+				    stack_entry.widget->GetChildInLayout(api, i, name_things_is_hard.size, name_things_is_hard.pos);
 
 				const Vector child_margin = api.Margin(child);
 
@@ -311,11 +307,13 @@ class yuika::ScreenFriend
 				// Stack children
 				child_stack_entry->widget = &child;
 				child_stack_entry->mini = api.fwend->m_mini_tree + mini_tree_index;
-				child_stack_entry->allowed_draw_area = {
-				    stack_entry.allowed_draw_area.pos + child_offset + child_margin / 2, child_size - child_margin};
+				child_stack_entry->allowed_draw_rect = {name_things_is_hard.pos + child_offset + child_margin / 2,
+				                                        child_size - child_margin};
+
+				child_stack_entry->clip_rect = child_stack_entry->allowed_draw_rect.Intersection(stack_entry.clip_rect);
 
 				// Move draw cursor
-				stack_entry.allowed_draw_area.pos += next_offset;
+				name_things_is_hard.pos += next_offset;
 
 				// Next mini tree entry
 				mini_tree_index++;
@@ -425,7 +423,7 @@ void yuika::Screen::ColourConversion(uint32_t* in_out, Vector size, int stride) 
 void yuika::Screen::CreateMiniTree()
 {
 	// Non-recursive, it has the good feature of carry information while
-	// descending the tree, like depth, drawable area, and more; also from our
+	// descending the tree, like depth, drawable rect, and more; also from our
 	// end we can identify on which widget we are without asking it to widgets
 	// themselves
 
@@ -511,6 +509,8 @@ yuika::Rect yuika::Screen::Draw(Vector size, uint32_t* out)
 {
 	ScreenFriend::DrawApiImplementation draw_api;
 	draw_api.fwend = this;
+	m_clip = {};
+	m_clip.size = size;
 
 	// Is layout updated?
 	if (m_layout_valid == false)
@@ -557,12 +557,7 @@ yuika::Rect yuika::Screen::Draw(Vector size, uint32_t* out)
 	if (m_draw_valid == false)
 	{
 		m_draw_valid = true;
-		Rect changed_area = Rect::Inverse();
-
-		// TODO, here I should set "scissoring area = invalidated area" (a la' OpenGL),
-		// (as soon I implement it). Btw, it's called "clipping rectangle" in Win32,
-		// also Windows is doing the same, making the scissoring area the sames as
-		// the invalidated area. (Petzold, Programming Windows, p78)
+		Rect changed_rect = Rect::Inverse();
 
 		for (MiniTreeEntry* i = m_mini_tree; i < m_mini_tree + m_mini_tree_len; i += 1)
 		{
@@ -582,11 +577,11 @@ yuika::Rect yuika::Screen::Draw(Vector size, uint32_t* out)
 			ColourConversion(out + static_cast<size_t>(i->last_draw_at.pos.x + m_size.x * i->last_draw_at.pos.y),
 			                 i->last_draw_at.size, m_size.x);
 
-			changed_area = i->last_draw_at.Union(changed_area);
+			changed_rect = i->last_draw_at.Union(changed_rect);
 		}
 
 		// Done!
-		return changed_area;
+		return changed_rect;
 	}
 
 	// Nothing was done
@@ -632,7 +627,7 @@ void yuika::Screen::MousePress(Vector cursor_pos)
 		MiniTreeEntry* child = target->last_child;
 		for (size_t child_no = 0; child_no < target->widget->GetChildrenNo(); child_no += 1, child -= 1)
 		{
-			if (child->hit_area.IsPointInside(cursor_pos) == true)
+			if (child->hit_rect.IsPointInside(cursor_pos) == true)
 			{
 				next = child;
 				break;
@@ -661,7 +656,7 @@ void yuika::Screen::MouseRelease(Vector cursor_pos)
 		if (target->pressed_indirectly == true) // TODO, same
 		{
 			target->pressed_indirectly = false;
-			if (target->hit_area.IsPointInside(cursor_pos) == true)
+			if (target->hit_rect.IsPointInside(cursor_pos) == true)
 				Bubble(MouseGesture::Click, cursor_pos, target);
 		}
 	}
@@ -672,7 +667,7 @@ void yuika::Screen::MouseMoves(Vector cursor_pos)
 	// Leaves event
 	for (MiniTreeEntry* target = m_mini_tree; target < m_mini_tree + m_mini_tree_len; target += 1)
 	{
-		if (target->cursor_inside == true && target->hit_area.IsPointInside(cursor_pos) == false)
+		if (target->cursor_inside == true && target->hit_rect.IsPointInside(cursor_pos) == false)
 		{
 			target->cursor_inside = false;
 			Bubble(MouseGesture::Leaves, cursor_pos, target);
@@ -697,7 +692,7 @@ void yuika::Screen::MouseMoves(Vector cursor_pos)
 		MiniTreeEntry* child = target->last_child;
 		for (size_t child_no = 0; child_no < target->widget->GetChildrenNo(); child_no += 1, child -= 1)
 		{
-			if (child->hit_area.IsPointInside(cursor_pos) == true)
+			if (child->hit_rect.IsPointInside(cursor_pos) == true)
 			{
 				next = child;
 				break;
@@ -808,10 +803,10 @@ yuika::Vector yuika::Widget::GetSize(Vector available_size) const
 	return size;
 }
 
-void yuika::Widget::OnDraw(DrawApi& api, Rect allowed_draw_area)
+void yuika::Widget::OnDraw(DrawApi& api, Rect allowed_draw_rect)
 {
-	// There are less surprises by setting a hit area by default
-	api.SetHitArea({allowed_draw_area.pos, GetSize(allowed_draw_area.size)});
+	// There are less surprises by setting a hit rect by default
+	api.SetHitRectangle({allowed_draw_rect.pos, GetSize(allowed_draw_rect.size)});
 }
 
 yuika::EventPropagation yuika::Widget::OnMouse(MouseGesture, Vector, uint32_t&, const Widget&)
@@ -995,27 +990,28 @@ yuika::Widget& yuika::Box::GetChild(size_t no) const
 	return *m_children.at(no).widget;
 }
 
-void yuika::Box::OnDraw(DrawApi& api, Rect allowed_draw_area)
+void yuika::Box::OnDraw(DrawApi& api, Rect allowed_draw_rect)
 {
-	api.SetHitArea({allowed_draw_area.pos, GetSize(allowed_draw_area.size)});
+	api.SetHitRectangle({allowed_draw_rect.pos, GetSize(allowed_draw_rect.size)});
 
 	// Do layout calculations,
 	// OnDraw() always get called before any GetChildInLayout(),
 	// so this's a good place. Also, note that nomenclature here
 	// is horizontal-centric even if boxes can be vertical
-	if (m_updated_layout_at.x != allowed_draw_area.size.x || m_updated_layout_at.y != allowed_draw_area.size.y)
+	if (m_updated_layout_at.x != allowed_draw_rect.size.x || m_updated_layout_at.y != allowed_draw_rect.size.y)
 	{
 		// printf("%p Bep bop, doing expensive layout update...\n", reinterpret_cast<void*>(this));
-		m_updated_layout_at = allowed_draw_area.size;
+		m_updated_layout_at = allowed_draw_rect.size;
 
 		ChildEntry* row_start_entry = &m_children.at(0);
+		ChildEntry* previous_row_start_entry = &m_children.at(0);
 		row_start_entry->stretch = 0;
 
 		int allowed_width;
 		switch (m_direction)
 		{
-		case Direction::Horizontal: allowed_width = GetSize(allowed_draw_area.size).x; break;
-		case Direction::Vertical: allowed_width = GetSize(allowed_draw_area.size).y; break;
+		case Direction::Horizontal: allowed_width = GetSize(allowed_draw_rect.size).x; break;
+		case Direction::Vertical: allowed_width = GetSize(allowed_draw_rect.size).y; break;
 		}
 
 		size_t row_no = 0;
@@ -1055,6 +1051,7 @@ void yuika::Box::OnDraw(DrawApi& api, Rect allowed_draw_area)
 				row_min_width = 0;
 				position = 0;
 
+				previous_row_start_entry = row_start_entry;
 				row_start_entry = &child_entry;
 			}
 
@@ -1074,6 +1071,22 @@ void yuika::Box::OnDraw(DrawApi& api, Rect allowed_draw_area)
 		{
 			row_start_entry->stretch = std::max(0, allowed_width - row_min_width) / row_stretch_childs_no;
 			row_start_entry->stretch_remainder = std::max(0, allowed_width - row_min_width) % row_stretch_childs_no;
+
+			if (m_wrap == true) // If wrapping, last row is different (this row)
+			{
+				if (previous_row_start_entry == row_start_entry)
+				{
+					// Don't stretch, it looks like "Justify Text" in text editors
+					row_start_entry->stretch = 0;
+					row_start_entry->stretch_remainder = 0;
+				}
+				else
+				{
+					// Stretch, BUT, copying the stretching of previous row, makes rows a bit more uniform
+					row_start_entry->stretch = previous_row_start_entry->stretch;
+					row_start_entry->stretch_remainder = previous_row_start_entry->stretch_remainder;
+				}
+			}
 		}
 	}
 }
@@ -1122,12 +1135,12 @@ yuika::Text::Text(std::string text) : Leaf()
 	SetClassId("Text");
 }
 
-void yuika::Text::OnDraw(DrawApi& api, Rect allowed_draw_area)
+void yuika::Text::OnDraw(DrawApi& api, Rect allowed_draw_rect)
 {
-	api.SetHitArea({allowed_draw_area.pos, api.TextSize(m_text.c_str())});
-	api.DrawText(DrawApi::BLACK, allowed_draw_area.pos, m_text.c_str());
+	api.SetHitRectangle({allowed_draw_rect.pos, api.TextSize(m_text.c_str())});
+	api.DrawText(DrawApi::BLACK, allowed_draw_rect.pos, m_text.c_str());
 #if 0
-	api.DrawCheckerBoardRectangle(DrawApi::RED, {allowed_draw_area.pos, api.TextSize(m_text.c_str())});
+	api.DrawCheckerBoardRectangle(DrawApi::RED, {allowed_draw_rect.pos, api.TextSize(m_text.c_str())});
 #endif
 }
 
@@ -1150,28 +1163,28 @@ yuika::Button::Button(Style style, EventPropagation default_propagation) : Frame
 	SetClassId("Button");
 }
 
-void yuika::Button::OnDraw(DrawApi& api, Rect allowed_draw_area)
+void yuika::Button::OnDraw(DrawApi& api, Rect allowed_draw_rect)
 {
-	const Vector size = GetSize(allowed_draw_area.size);
+	const Vector size = GetSize(allowed_draw_rect.size);
 
-	api.SetHitArea({allowed_draw_area.pos, size});
-	api.DrawRectangle(DrawApi::BACKGROUND, {allowed_draw_area.pos, size});
+	api.SetHitRectangle({allowed_draw_rect.pos, size});
+	api.DrawRectangle(DrawApi::BACKGROUND, {allowed_draw_rect.pos, size});
 
 	switch (m_state)
 	{
 	case State::Normal:
 		if (m_style != Style::Flat)
-			api.DrawBorder({allowed_draw_area.pos, size}, DrawApi::BorderStyle::Outset);
+			api.DrawBorder({allowed_draw_rect.pos, size}, DrawApi::BorderStyle::Outset);
 		break;
 	case State::Over:
 #if 1 // #ifndef NDEBUG // White for debugging purposes
-		api.DrawRectangle(DrawApi::WHITE, {allowed_draw_area.pos, size});
+		api.DrawRectangle(DrawApi::WHITE, {allowed_draw_rect.pos, size});
 #endif
-		api.DrawBorder({allowed_draw_area.pos, size}, DrawApi::BorderStyle::Outset);
+		api.DrawBorder({allowed_draw_rect.pos, size}, DrawApi::BorderStyle::Outset);
 		break;
 	case State::Pressed:
-		api.DrawBorder({allowed_draw_area.pos + 1, size - 2}, DrawApi::BorderStyle::Inset);
-		api.DrawBorder({allowed_draw_area.pos, size}, DrawApi::BorderStyle::Solid, DrawApi::BLACK);
+		api.DrawBorder({allowed_draw_rect.pos + 1, size - 2}, DrawApi::BorderStyle::Inset);
+		api.DrawBorder({allowed_draw_rect.pos, size}, DrawApi::BorderStyle::Solid, DrawApi::BLACK);
 		break;
 	}
 }

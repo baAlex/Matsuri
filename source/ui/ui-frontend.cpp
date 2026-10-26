@@ -132,18 +132,18 @@ class RackFrame : public yui::Frame // Just decoration
 		return {*m_content, {PADDING / 2, PADDING / 2}, m_content->GetSize(size - PADDING), {}};
 	}
 
-	void OnDraw(yui::DrawApi& api, yui::Rect allowed_draw_area) override
+	void OnDraw(yui::DrawApi& api, yui::Rect allowed_draw_rect) override
 	{
-		yui::Vector size = GetSize(allowed_draw_area.size);
+		yui::Vector size = GetSize(allowed_draw_rect.size);
 		size.x = std::max(size.x, m_minimum_size.x - PADDING); // Try to preserve minimum size in the cases where
 		size.y = std::max(size.y, m_minimum_size.y - PADDING); // screen gives us less that that... obviously it
 		                                                       // will clip
 
-		api.SetHitArea({allowed_draw_area.pos, size});
-		api.DrawBorder({allowed_draw_area.pos, size}, yui::DrawApi::BorderStyle::Frame);
+		api.SetHitRectangle({allowed_draw_rect.pos, size});
+		api.DrawBorder({allowed_draw_rect.pos, size}, yui::DrawApi::BorderStyle::Frame);
 
 #if 0
-		api.DrawCheckerBoardRectangle(yui::DrawApi::RED, allowed_draw_area);
+		api.DrawCheckerBoardRectangle(yui::DrawApi::RED, allowed_draw_rect);
 #endif
 	}
 };
