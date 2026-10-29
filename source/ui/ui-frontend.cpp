@@ -11,9 +11,7 @@ can obtain one at https://opensource.org/license/CDDL-1.0.
 */
 
 #include "ui.hpp"
-#include <assert.h>
 #include <algorithm>
-
 
 
 namespace yui = yuika;
@@ -71,14 +69,14 @@ class VoiceRack : public yui::HBox
 		// TODO, I need a table widget
 
 		auto& row1 = vbox.AddNewChild<yui::HBox>();
-		row1.SetStretch(true, false);
 		row1.AddNewChild<yui::Text>(label).SetId("RackText");
-		row1.AddNewChild<yui::Spacer>();
-		row1.AddNewChild<yui::ButtonWithText>("+").SetCookie(COOKIE_MORE);
 
 		auto& row2 = vbox.AddNewChild<yui::HBox>();
+		row2.SetStretch(true, false);
 		row2.AddNewChild<yui::ButtonWithText>("M").SetCookie(COOKIE_MUTE);
 		row2.AddNewChild<yui::ButtonWithText>("S").SetCookie(COOKIE_SOLO);
+		row2.AddNewChild<yui::Spacer>();
+		row2.AddNewChild<yui::ButtonWithText>("+").SetCookie(COOKIE_MORE);
 
 		auto& row3 = vbox.AddNewChild<yui::HBox>();
 		row3.SetStretch(true, false);
@@ -140,7 +138,8 @@ class RackFrame : public yui::Frame // Just decoration
 		                                                       // will clip
 
 		api.SetHitRectangle({allowed_draw_rect.pos, size});
-		api.DrawBorder({allowed_draw_rect.pos, size}, yui::DrawApi::BorderStyle::Frame);
+		api.DrawRectangle(yui::DrawApi::BACKGROUND, {allowed_draw_rect.pos, size});
+		api.DrawBorder({allowed_draw_rect.pos, size}, yui::DrawApi::BorderStyle::ThickOutset);
 
 #if 0
 		api.DrawCheckerBoardRectangle(yui::DrawApi::RED, allowed_draw_rect);

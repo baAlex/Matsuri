@@ -98,7 +98,7 @@ SDL_AppResult SDL_AppInit(void** app_raw, int, char**)
 		goto return_failure;
 
 #if 0 // Fake lower bpp
-	app->screen.Initialise(0x00800000, 0x00008000, 0x00000080);
+	app->screen.Initialise(0b0011111 << 16, 0b0011111 << 8, 0b0011111 << 0);
 #else
 	app->screen.Initialise(0x00FF0000, 0x0000FF00, 0x000000FF);
 #endif

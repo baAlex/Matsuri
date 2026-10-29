@@ -36,6 +36,7 @@ set_target_properties("matsuri-library-pic" PROPERTIES POSITION_INDEPENDENT_CODE
 set(UI_LIBRARY_SOURCES "./source/ui/ui-backend.cpp"
                        "./source/ui/ui-frontend.cpp"
                        "./source/ui/yuika.cpp"
+                       "./source/ui/yuika-render-cpu.cpp"
 )
 
 add_library("ui-library"     OBJECT ${UI_LIBRARY_SOURCES})

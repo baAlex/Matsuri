@@ -16,49 +16,15 @@ can obtain one at https://opensource.org/license/CDDL-1.0.
 #include <assert.h>
 
 
+namespace yuika
+{
 #include "sans-serif.txt"
+}
+
 
 // clang-format off
 #define EXCEPT(code, exception_object) if( code ) { throw (exception_object); }
 // clang-format on
-
-
-#if defined(__clang__) || defined(__GNUC__)
-static int sFindLastSet(uint32_t v) noexcept
-{
-	return v == 0 ? 0 : 32 - __builtin_clz(v);
-}
-
-#elif defined(_MSC_VER)
-#include <intrin.h>
-static int sFindLastSet(uint32_t v) noexcept
-{
-	unsigned long index;
-	return _BitScanReverse(&index, v) ? static_cast<int>(index + 1) : 0;
-}
-
-#else
-static int sClz(uint32_t x) noexcept
-{
-	// https://blog.stephencleary.com/2010/10/implementing-gccs-builtin-functions.html
-	int n = 32;
-	uint32_t y;
-
-	// clang-format off
-	y = x >>16; if (y != 0) {n = n -16; x = y;}
-	y = x >> 8; if (y != 0) {n = n - 8; x = y;}
-	y = x >> 4; if (y != 0) {n = n - 4; x = y;}
-	y = x >> 2; if (y != 0) {n = n - 2; x = y;}
-	y = x >> 1; if (y != 0) return n - 2;
-	// clang-format on
-
-	return n - static_cast<int>(x);
-}
-static int sFindLastSet(uint32_t v) noexcept
-{
-	return v == 0 ? 0 : 32 - sClz(v);
-}
-#endif
 
 
 class yuika::ScreenFriend
@@ -77,77 +43,17 @@ class yuika::ScreenFriend
 
 		void DrawRectangle(Colour colour, Rect rect) noexcept override
 		{
-			rect = rect.Intersection(Rect({{}, fwend->m_size}).Intersection(fwend->m_clip));
-
-			uint32_t* out = fwend->m_out + static_cast<size_t>(rect.pos.x + rect.pos.y * fwend->m_size.x);
-			for (uint32_t* row = out; row < out + static_cast<ptrdiff_t>(rect.size.y * fwend->m_size.x);
-			     row += static_cast<size_t>(fwend->m_size.x))
-			{
-				for (uint32_t* col = row; col < row + rect.size.x; col += 1)
-				{
-					*col = colour;
-				}
-			}
+			NewDrawRectangle(colour, rect, fwend->m_clip, fwend->m_size, fwend->m_out);
 		}
 
 		void DrawCheckerBoardRectangle(Colour colour, Rect rect) noexcept override
 		{
-			rect = rect.Intersection(Rect({{}, fwend->m_size}).Intersection(fwend->m_clip));
-			uint8_t kiki = 0;
-			uint8_t boba = 0;
-
-			uint32_t* out = fwend->m_out + static_cast<size_t>(rect.pos.x + rect.pos.y * fwend->m_size.x);
-			for (uint32_t* row = out; row < out + static_cast<ptrdiff_t>(rect.size.y * fwend->m_size.x);
-			     row += static_cast<size_t>(fwend->m_size.x))
-			{
-				for (uint32_t* col = row; col < row + rect.size.x; col += 1)
-				{
-					*col = (((kiki ^ boba) & 1) != 0) ? colour : *col;
-					boba++;
-				}
-				kiki++;
-				boba = 0;
-			}
+			NewDrawBlendRectangle(colour, 128, rect, fwend->m_clip, fwend->m_size, fwend->m_out);
 		}
 
 		void DrawBorder(Rect rect, BorderStyle style, Colour colour) noexcept override
 		{
-			switch (style)
-			{
-			case BorderStyle::Inset:
-				DrawRectangle(BEVEL_MID, {{rect.pos.x, rect.pos.y}, {rect.size.x - 1, 1}});
-				DrawRectangle(BEVEL_MID, {{rect.pos.x, rect.pos.y + 1}, {1, rect.size.y - 1}});
-				DrawRectangle(BEVEL_LIGHT, {{rect.pos.x + rect.size.x - 1, rect.pos.y}, {1, rect.size.y}});
-				DrawRectangle(BEVEL_LIGHT, {{rect.pos.x, rect.pos.y + rect.size.y - 1}, {rect.size.x, 1}});
-				break;
-			case BorderStyle::Outset:
-				DrawRectangle(BEVEL_LIGHT, {{rect.pos.x, rect.pos.y}, {rect.size.x - 1, 1}});
-				DrawRectangle(BEVEL_LIGHT, {{rect.pos.x, rect.pos.y + 1}, {1, rect.size.y - 1}});
-				DrawRectangle(BEVEL_SHADOW, {{rect.pos.x + rect.size.x - 1, rect.pos.y}, {1, rect.size.y}});
-				DrawRectangle(BEVEL_SHADOW, {{rect.pos.x, rect.pos.y + rect.size.y - 1}, {rect.size.x, 1}});
-
-				DrawRectangle(BEVEL_MID, {{rect.pos.x + rect.size.x - 2, rect.pos.y + 1}, {1, rect.size.y - 2}});
-				DrawRectangle(BEVEL_MID, {{rect.pos.x + 1, rect.pos.y + rect.size.y - 2}, {rect.size.x - 2, 1}});
-				break;
-			case BorderStyle::Frame:
-				DrawRectangle(BEVEL_MID, {{rect.pos.x, rect.pos.y}, {rect.size.x - 2, 1}});
-				DrawRectangle(BEVEL_MID, {{rect.pos.x, rect.pos.y + 1}, {1, rect.size.y - 1}});
-				DrawRectangle(BEVEL_MID, {{rect.pos.x + rect.size.x - 2, rect.pos.y}, {1, rect.size.y - 1}});
-				DrawRectangle(BEVEL_MID, {{rect.pos.x + 1, rect.pos.y + rect.size.y - 2}, {rect.size.x - 3, 1}});
-
-				DrawRectangle(BEVEL_LIGHT, {{rect.pos.x + rect.size.x - 1, rect.pos.y}, {1, rect.size.y}});
-				DrawRectangle(BEVEL_LIGHT, {{rect.pos.x, rect.pos.y + rect.size.y - 1}, {rect.size.x, 1}});
-				DrawRectangle(BEVEL_LIGHT, {{rect.pos.x + 1, rect.pos.y + 1}, {rect.size.x - 3, 1}});
-				DrawRectangle(BEVEL_LIGHT, {{rect.pos.x + 1, rect.pos.y + 2}, {1, rect.size.y - 4}});
-
-				break;
-			case BorderStyle::Solid:
-				DrawRectangle(colour, {{rect.pos.x, rect.pos.y}, {rect.size.x - 1, 1}});
-				DrawRectangle(colour, {{rect.pos.x, rect.pos.y + 1}, {1, rect.size.y - 1}});
-				DrawRectangle(colour, {{rect.pos.x + rect.size.x - 1, rect.pos.y}, {1, rect.size.y}});
-				DrawRectangle(colour, {{rect.pos.x, rect.pos.y + rect.size.y - 1}, {rect.size.x, 1}});
-				break;
-			}
+			NewDrawBorder(rect, style, colour, fwend->m_clip, fwend->m_size, fwend->m_out);
 		}
 
 		void DrawText(Colour colour, Vector pos, const char* text) noexcept override
@@ -163,50 +69,10 @@ class yuika::ScreenFriend
 
 				const CharacterMetric* ch = CHARACTERS_METRICS + (static_cast<size_t>(*c) - FIRST_CHARACTER_CODE);
 
-				const Rect rect = {{static_cast<int>(xf + ch->x_offset), static_cast<int>(yf + ch->y_offset)},
-				                   {ch->width, ch->height}};
+				NewDrawCharacter(colour, xf, yf, ch, ATLAS_WIDTH, fwend->m_font, fwend->m_clip, fwend->m_size,
+				                 fwend->m_out);
+
 				xf += ch->advance;
-
-				if (*c == ' ')
-					continue;
-
-				const auto clipped_rect = rect.Intersection(Rect({{}, fwend->m_size}).Intersection(fwend->m_clip));
-				const auto clip_diff_x = static_cast<size_t>(clipped_rect.pos.x - rect.pos.x);
-				const auto clip_diff_y = static_cast<size_t>(clipped_rect.pos.y - rect.pos.y);
-
-				const uint8_t* in_row =
-				    fwend->m_font + (ch->atlas_x + clip_diff_x) + ATLAS_WIDTH * (ch->atlas_y + clip_diff_y);
-				const uint32_t in_pitch = ATLAS_WIDTH;
-
-				uint32_t* out =
-				    fwend->m_out + static_cast<size_t>(clipped_rect.pos.x + clipped_rect.pos.y * fwend->m_size.x);
-				for (uint32_t* row = out; row < out + static_cast<ptrdiff_t>(clipped_rect.size.y * fwend->m_size.x);
-				     row += static_cast<size_t>(fwend->m_size.x))
-				{
-					const uint8_t* in_col = in_row;
-
-					for (uint32_t* out_col = row; out_col < row + clipped_rect.size.x; out_col += 1)
-					{
-						const auto a = (static_cast<uint32_t>((*out_col >> 24) & 0xFF) * (*in_col) +
-						                static_cast<uint32_t>((colour >> 24) & 0xFF) * (255 - *in_col)) /
-						               255;
-						const auto r = (static_cast<uint32_t>((*out_col >> 16) & 0xFF) * (*in_col) +
-						                static_cast<uint32_t>((colour >> 16) & 0xFF) * (255 - *in_col)) /
-						               255;
-						const auto g = (static_cast<uint32_t>((*out_col >> 8) & 0xFF) * (*in_col) +
-						                static_cast<uint32_t>((colour >> 8) & 0xFF) * (255 - *in_col)) /
-						               255;
-						const auto b = (static_cast<uint32_t>((*out_col >> 0) & 0xFF) * (*in_col) +
-						                static_cast<uint32_t>((colour >> 0) & 0xFF) * (255 - *in_col)) /
-						               255;
-
-						*out_col = (b << 0) | (g << 8) | (r << 16) | (a << 24);
-
-						in_col++;
-					}
-
-					in_row += in_pitch;
-				}
 			}
 		}
 
@@ -375,50 +241,6 @@ void yuika::Screen::Deinitialise() noexcept
 
 static constexpr bool DRAW_LIKE_CRAZY = false;
 
-void yuika::Screen::ColourConversion(uint32_t* in_out, Vector size, int stride) const
-{
-	if (m_masks[2] == 0x00FF0000 && m_masks[1] == 0x0000FF00 && m_masks[0] == 0x000000FF)
-		return;
-
-	// Disgusting but the auto-vectoriser is doing it! (and in a horizontal manner, which
-	// makes sense since there is no shift for individual lanes; anyways it's 8 values
-	// with AVX and 4 with SSE2)
-
-	const int set[4] = {sFindLastSet(m_masks[0]), //
-	                    sFindLastSet(m_masks[1]), //
-	                    sFindLastSet(m_masks[2]), 0};
-
-	const int ls[4] = {(set[0] >= 8) ? set[0] - 8 : 0, //
-	                   (set[1] >= 8) ? set[1] - 8 : 0, //
-	                   (set[2] >= 8) ? set[2] - 8 : 0, 0};
-	const uint32_t lm[4] = {(set[0] >= 8) ? m_masks[0] : 0, //
-	                        (set[1] >= 8) ? m_masks[1] : 0, //
-	                        (set[2] >= 8) ? m_masks[2] : 0, 0};
-
-	const int rs[4] = {(set[0] < 8) ? 8 - set[0] : 0, //
-	                   (set[1] < 8) ? 8 - set[1] : 0, //
-	                   (set[2] < 8) ? 8 - set[2] : 0, 0};
-	const uint32_t rm[4] = {(set[0] < 8) ? m_masks[0] : 0, //
-	                        (set[1] < 8) ? m_masks[1] : 0, //
-	                        (set[2] < 8) ? m_masks[2] : 0, 0};
-
-	for (uint32_t* row = in_out; row < in_out + static_cast<size_t>(stride * size.y); row += stride)
-	{
-		for (uint32_t* col = row; col < row + static_cast<size_t>(size.x); col += 1)
-		{
-			const auto a = static_cast<uint32_t>((*col >> 24) & 0xFF);
-			const auto r = static_cast<uint32_t>((*col >> 16) & 0xFF);
-			const auto g = static_cast<uint32_t>((*col >> 8) & 0xFF);
-			const auto b = static_cast<uint32_t>((*col >> 0) & 0xFF);
-
-			*col = ((b << ls[0]) & lm[0]) | ((g << ls[1]) & lm[1]) | //
-			       ((r << ls[2]) & lm[2]) | ((a << ls[3]) & lm[3]) | //
-			       ((b >> rs[0]) & rm[0]) | ((g >> rs[1]) & rm[1]) | //
-			       ((r >> rs[2]) & rm[2]) | ((a >> rs[3]) & rm[3]);
-		}
-	}
-}
-
 
 void yuika::Screen::CreateMiniTree()
 {
@@ -540,14 +362,10 @@ yuika::Rect yuika::Screen::Draw(Vector size, uint32_t* out)
 		m_out = out;
 
 		// Draw
-#ifndef NDEBUG
-		draw_api.DrawRectangle(DrawApi::PINK, {{0, 0}, m_size});
-#else
-		draw_api.DrawRectangle(DrawApi::BACKGROUND, {{0, 0}, m_size});
-#endif
+		draw_api.DrawRectangle(DrawApi::BEVEL_MID, {{0, 0}, m_size});
 
 		ScreenFriend::DrawWidget(draw_api, m_root, m_mini_tree, Rect{{}, m_size});
-		ColourConversion(out, m_size, m_size.x);
+		NewColourConversion(out, m_size, m_masks, m_size.x);
 
 		// Done!
 		return {{0, 0}, m_size};
@@ -574,8 +392,8 @@ yuika::Rect yuika::Screen::Draw(Vector size, uint32_t* out)
 #endif
 
 			ScreenFriend::DrawWidget(draw_api, i->widget, i, i->last_draw_at);
-			ColourConversion(out + static_cast<size_t>(i->last_draw_at.pos.x + m_size.x * i->last_draw_at.pos.y),
-			                 i->last_draw_at.size, m_size.x);
+			NewColourConversion(out + static_cast<size_t>(i->last_draw_at.pos.x + m_size.x * i->last_draw_at.pos.y),
+			                    i->last_draw_at.size, m_masks, m_size.x);
 
 			changed_rect = i->last_draw_at.Union(changed_rect);
 		}
@@ -1138,10 +956,10 @@ yuika::Text::Text(std::string text) : Leaf()
 void yuika::Text::OnDraw(DrawApi& api, Rect allowed_draw_rect)
 {
 	api.SetHitRectangle({allowed_draw_rect.pos, api.TextSize(m_text.c_str())});
-	api.DrawText(DrawApi::BLACK, allowed_draw_rect.pos, m_text.c_str());
 #if 0
 	api.DrawCheckerBoardRectangle(DrawApi::RED, {allowed_draw_rect.pos, api.TextSize(m_text.c_str())});
 #endif
+	api.DrawText(DrawApi::BLACK, allowed_draw_rect.pos, m_text.c_str());
 }
 
 void yuika::Text::OnLayout(LayoutApi& api)

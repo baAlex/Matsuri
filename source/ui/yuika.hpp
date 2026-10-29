@@ -140,13 +140,38 @@ class DrawApi : public LayoutApi
 	{
 		Inset,
 		Outset,
-		Frame,
+		ThickOutset,
 		Solid, // Uses 'colour' argument
 	};
 
 	virtual void DrawBorder(Rect rect, BorderStyle style, Colour colour = BLACK) = 0;
 	virtual void DrawText(Colour colour, Vector pos, const char* text) = 0;
 };
+
+
+// #### TODO, I'm in the middle of moving the draw functions to they own file
+#ifndef CHARACTER_METRIC_STRUCT
+#define CHARACTER_METRIC_STRUCT
+struct CharacterMetric
+{
+	int width;
+	int height;
+	size_t atlas_x;
+	size_t atlas_y;
+	float x_offset;
+	float y_offset;
+	float advance;
+};
+#endif
+void NewDrawRectangle(DrawApi::Colour colour, Rect rect, Rect clip, Vector out_size, uint32_t* output);
+void NewDrawBlendRectangle(DrawApi::Colour colour, uint8_t alpha, Rect rect, Rect clip, Vector out_size,
+                           uint32_t* output);
+void NewDrawBorder(Rect rect, DrawApi::BorderStyle style, DrawApi::Colour colour, Rect clip, Vector out_size,
+                   uint32_t* output);
+void NewDrawCharacter(DrawApi::Colour colour, float pos_x, float pos_y, const CharacterMetric* ch, size_t atlas_pitch,
+                      const uint8_t* atlas_data, Rect clip, Vector out_size, uint32_t* output);
+void NewColourConversion(uint32_t* in_out, Vector size, const uint32_t masks[3], int stride);
+// ####
 
 
 class Widget
@@ -452,7 +477,6 @@ class Screen
 	bool m_layout_valid;
 
 	void CreateMiniTree();
-	void ColourConversion(uint32_t* in_out, Vector size, int stride) const;
 	void Bubble(MouseGesture gesture, Vector cursor_pos, MiniTreeEntry* target);
 };
 
