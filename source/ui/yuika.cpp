@@ -38,7 +38,7 @@ class yuika::ScreenFriend
 
 		void SetHitRectangle(Rect rect) noexcept override
 		{
-			hit_rect = rect; // If already set, we overwrite last one (TODO, validate and clamp)
+			hit_rect = rect; // If already set, we overwrite last one (don't worry is validated outside)
 		}
 
 		void DrawRectangle(Colour colour, Rect rect) noexcept override
@@ -95,8 +95,8 @@ class yuika::ScreenFriend
 
 		Vector Margin(const Widget& widget) override
 		{
-			if (widget.GetId() == "RackText")
-				return {8, 18 + 8};
+			/*if (widget.GetId() == "RackText")
+			    return {8, 18 + 8};*/
 
 			// TODO, use a hashmap, using GetId() as key first, then GetClassId()
 			if (widget.GetClassId() == "Text")
@@ -112,8 +112,8 @@ class yuika::ScreenFriend
 		}
 	};
 
-	static void DrawWidget(DrawApiImplementation& api, Widget* widget, Screen::MiniTreeEntry* mini,
-	                       Rect allowed_draw_rect)
+	static void DrawWidget(DrawApiImplementation& api, Widget* widget, Screen::MiniTreeEntry* mini, Rect available_rect,
+	                       Rect clip_rect)
 	{
 		// Screen::CreateMiniTree() is the full version of this function
 
@@ -129,8 +129,8 @@ class yuika::ScreenFriend
 		{
 			Screen::StackEntry* stack_entry = api.fwend->m_stack + 0;
 			stack_entry->widget = widget;
-			stack_entry->allowed_draw_rect = allowed_draw_rect;
-			stack_entry->clip_rect = allowed_draw_rect; // TODO
+			stack_entry->available_draw_rect = available_rect;
+			stack_entry->clip_rect = clip_rect;
 			stack_entry->mini = mini;
 		}
 
@@ -142,15 +142,16 @@ class yuika::ScreenFriend
 			// Draw widget
 			api.hit_rect = {};
 			api.fwend->m_clip = stack_entry.clip_rect;
-			stack_entry.widget->OnDraw(api, stack_entry.allowed_draw_rect);
+			stack_entry.widget->OnDraw(api, stack_entry.available_draw_rect);
 			stack_entry.widget->SetValidation(Widget::Validation::Draw, true);
 
 			// Update mini tree entry
 			if (stack_entry.mini != nullptr)
 			{
 				assert(stack_entry.mini->widget == stack_entry.widget); // Did the hack work?
-				stack_entry.mini->last_draw_at = stack_entry.allowed_draw_rect;
-				stack_entry.mini->hit_rect = api.hit_rect;
+				stack_entry.mini->available_draw_rect = stack_entry.available_draw_rect;
+				stack_entry.mini->clip_rect = stack_entry.clip_rect;
+				stack_entry.mini->hit_rect = api.hit_rect.Intersection(stack_entry.mini->clip_rect);
 			}
 
 			// Iterate children
@@ -158,13 +159,14 @@ class yuika::ScreenFriend
 			if (cursor + childs_no >= Screen::STACK_LEN)
 				throw 1; // TODO
 
-			auto name_things_is_hard = stack_entry.allowed_draw_rect;
+			auto parent_available_draw_rect = stack_entry.available_draw_rect;
+			auto parent_clip_rect = stack_entry.clip_rect;
 
 			cursor += childs_no;
 			for (size_t i = 0; i < childs_no; i += 1)
 			{
-				const auto [child, child_offset, child_size, next_offset] =
-				    stack_entry.widget->GetChildInLayout(api, i, name_things_is_hard.size, name_things_is_hard.pos);
+				const auto [child, child_offset, child_size, next_offset] = stack_entry.widget->GetChildInLayout(
+				    api, i, parent_available_draw_rect.size, parent_available_draw_rect.pos);
 
 				const Vector child_margin = api.Margin(child);
 
@@ -173,13 +175,17 @@ class yuika::ScreenFriend
 				// Stack children
 				child_stack_entry->widget = &child;
 				child_stack_entry->mini = api.fwend->m_mini_tree + mini_tree_index;
-				child_stack_entry->allowed_draw_rect = {name_things_is_hard.pos + child_offset + child_margin / 2,
-				                                        child_size - child_margin};
 
-				child_stack_entry->clip_rect = child_stack_entry->allowed_draw_rect.Intersection(stack_entry.clip_rect);
+				child_stack_entry->available_draw_rect = {
+				    parent_available_draw_rect.pos + child_offset + child_margin / 2, child_size - child_margin};
+
+				child_stack_entry->clip_rect = {parent_available_draw_rect.pos + child_offset,
+				                                child_size}; // Different to above line this one keeps margins
+				child_stack_entry->clip_rect = child_stack_entry->clip_rect.Intersection(parent_clip_rect);
 
 				// Move draw cursor
-				name_things_is_hard.pos += next_offset;
+				parent_available_draw_rect.pos += next_offset;
+				parent_available_draw_rect.size -= next_offset; // TODO?
 
 				// Next mini tree entry
 				mini_tree_index++;
@@ -212,21 +218,16 @@ void yuika::Screen::Initialise(uint32_t r_mask, uint32_t g_mask, uint32_t b_mask
 	// do fragment-shader work offline, as we are 2d
 	for (size_t i = 0; i < ATLAS_WIDTH * ATLAS_HEIGHT; i += 1)
 	{
-		const auto min = static_cast<float>(128 - 8) / 255.0f;
-		const auto max = static_cast<float>(128 + 8) / 255.0f;
+		const auto min = static_cast<float>(127 - 8) / 255.0f;
+		const auto max = static_cast<float>(127 + 8) / 255.0f;
 
-		auto p = static_cast<float>(255 - ATLAS_DATA[i]) / 255.0f;
-
+		auto p = static_cast<float>(ATLAS_DATA[i]) / 255.0f;
 		p = (std::clamp(p, min, max) - min) / (max - min);
 
 		// https://registry.khronos.org/OpenGL-Refpages/gl4/html/smoothstep.xhtml
-		const float p2 = p * p * (3.0f - 2.0f * p); // I'm not sure, Valve uses it, but they
+		p = p * p * (3.0f - 2.0f * p); // I'm not sure, Valve uses it, but they
 		// didn't take gamma in consideration, also, should I compensate it here since the
 		// blitter has no idea what gamma is?.
-
-		// Edit, it looks better, sharper. It's a balance with the hinting.
-
-		p = (p2 + p) * 0.5f; // Edit2, a bit of both worlds
 
 		m_font[i] = static_cast<uint8_t>(p * 255.0f);
 	}
@@ -364,7 +365,7 @@ yuika::Rect yuika::Screen::Draw(Vector size, uint32_t* out)
 		// Draw
 		draw_api.DrawRectangle(DrawApi::BEVEL_MID, {{0, 0}, m_size});
 
-		ScreenFriend::DrawWidget(draw_api, m_root, m_mini_tree, Rect{{}, m_size});
+		ScreenFriend::DrawWidget(draw_api, m_root, m_mini_tree, Rect{{}, m_size}, Rect{{}, m_size});
 		NewColourConversion(out, m_size, m_masks, m_size.x);
 
 		// Done!
@@ -385,17 +386,12 @@ yuika::Rect yuika::Screen::Draw(Vector size, uint32_t* out)
 			if (i->widget->GetValidation(Widget::Validation::Draw) == true)
 				continue;
 
-#ifndef NDEBUG
-			draw_api.DrawRectangle(DrawApi::PINK, i->last_draw_at);
-#else
-			draw_api.DrawRectangle(DrawApi::WHITE, i->last_draw_at);
-#endif
+			ScreenFriend::DrawWidget(draw_api, i->widget, i, i->available_draw_rect, i->clip_rect);
+			NewColourConversion(
+			    out + static_cast<size_t>(i->available_draw_rect.pos.x + m_size.x * i->available_draw_rect.pos.y),
+			    i->available_draw_rect.size, m_masks, m_size.x);
 
-			ScreenFriend::DrawWidget(draw_api, i->widget, i, i->last_draw_at);
-			NewColourConversion(out + static_cast<size_t>(i->last_draw_at.pos.x + m_size.x * i->last_draw_at.pos.y),
-			                    i->last_draw_at.size, m_masks, m_size.x);
-
-			changed_rect = i->last_draw_at.Union(changed_rect);
+			changed_rect = i->available_draw_rect.Union(changed_rect);
 		}
 
 		// Done!
@@ -613,18 +609,18 @@ bool yuika::Widget::GetStretchY() const
 	return m_stretch_y;
 }
 
-yuika::Vector yuika::Widget::GetSize(Vector available_size) const
+yuika::Vector yuika::Widget::GetSizeOn(Vector available_size) const
 {
 	Vector size = m_minimum_size;
-	size.x = (GetStretchX() == true || size.x > available_size.x) ? available_size.x : size.x;
-	size.y = (GetStretchY() == true || size.y > available_size.y) ? available_size.y : size.y;
+	size.x = (GetStretchX() == true && available_size.x > size.x) ? available_size.x : size.x;
+	size.y = (GetStretchY() == true && available_size.y > size.y) ? available_size.y : size.y;
 	return size;
 }
 
-void yuika::Widget::OnDraw(DrawApi& api, Rect allowed_draw_rect)
+void yuika::Widget::OnDraw(DrawApi& api, Rect available_rect)
 {
 	// There are less surprises by setting a hit rect by default
-	api.SetHitRectangle({allowed_draw_rect.pos, GetSize(allowed_draw_rect.size)});
+	api.SetHitRectangle({available_rect.pos, GetSizeOn(available_rect.size)});
 }
 
 yuika::EventPropagation yuika::Widget::OnMouse(MouseGesture, Vector, uint32_t&, const Widget&)
@@ -678,10 +674,10 @@ yuika::Widget& yuika::Frame::SetChild(std::unique_ptr<Widget> widget)
 	return *m_content;
 }
 
-yuika::Widget::ChildInLayout yuika::Frame::GetChildInLayout(LayoutApi&, size_t, Vector size, Vector) const
+yuika::Widget::ChildInLayout yuika::Frame::GetChildInLayout(LayoutApi&, size_t, Vector available_size, Vector) const
 {
 	EXCEPT(m_content == nullptr, 1); // TODO
-	return {*m_content, {}, m_content->GetSize(size), {}};
+	return {*m_content, {}, m_content->GetSizeOn(available_size), {}};
 }
 
 yuika::Widget& yuika::Frame::GetChild(size_t) const
@@ -701,23 +697,13 @@ void yuika::Frame::OnLayout(LayoutApi& api)
 // ############################
 
 
-yuika::Box::Box(Direction direction, bool wrap) : Container()
+yuika::Box::Box(Direction direction, bool wrap, WrapStyle wrap_style) : Container()
 {
 	m_updated_layout_at = {};
 	m_direction = direction;
 	m_wrap = wrap;
+	m_wrap_style = wrap_style;
 	SetClassId("Box");
-}
-
-yuika::Box& yuika::Box::SetWrap(bool wrap)
-{
-	m_wrap = wrap;
-	return *this;
-}
-
-bool yuika::Box::GetWrap() const
-{
-	return m_wrap;
 }
 
 size_t yuika::Box::GetChildrenNo() const
@@ -739,7 +725,7 @@ class yuika::BoxFriend
 {
   public:
 	template <typename T>
-	static Widget::ChildInLayout GetChildInLayout(T& fwend, LayoutApi&, size_t no, Vector fwend_size, Vector cursor)
+	static Widget::ChildInLayout GetChildInLayout(T& fwend, LayoutApi&, size_t no, Vector available_size, Vector cursor)
 	{
 		EXCEPT(no >= fwend.m_children.size(), 1); // TODO
 		auto& child_entry = fwend.m_children.at(no);
@@ -753,12 +739,12 @@ class yuika::BoxFriend
 		{
 			if (child_entry.widget->GetStretchX() == true)
 			{
-				fwend_size.x = child_entry.widget->GetMinimumSize().x + row_start_entry.stretch;
+				available_size.x = child_entry.widget->GetMinimumSize().x + row_start_entry.stretch;
 				if (static_cast<int>(child_entry.position) < row_start_entry.stretch_remainder)
-					fwend_size.x += 1;
+					available_size.x += 1;
 			}
 
-			child_size = child_entry.widget->GetSize(fwend_size);
+			child_size = child_entry.widget->GetSizeOn(available_size);
 			next_offset = {child_size.x, 0};
 
 			if (fwend.m_wrap == true && no + 1 < fwend.m_children.size() &&
@@ -775,12 +761,12 @@ class yuika::BoxFriend
 		{
 			if (child_entry.widget->GetStretchY() == true)
 			{
-				fwend_size.y = child_entry.widget->GetMinimumSize().y + row_start_entry.stretch;
+				available_size.y = child_entry.widget->GetMinimumSize().y + row_start_entry.stretch;
 				if (static_cast<int>(child_entry.position) < row_start_entry.stretch_remainder)
-					fwend_size.y += 1;
+					available_size.y += 1;
 			}
 
-			child_size = child_entry.widget->GetSize(fwend_size);
+			child_size = child_entry.widget->GetSizeOn(available_size);
 			next_offset = {0, child_size.y};
 
 			if (fwend.m_wrap == true && no + 1 < fwend.m_children.size() &&
@@ -797,9 +783,10 @@ class yuika::BoxFriend
 	}
 };
 
-yuika::Widget::ChildInLayout yuika::Box::GetChildInLayout(LayoutApi& api, size_t no, Vector size, Vector cursor) const
+yuika::Widget::ChildInLayout yuika::Box::GetChildInLayout(LayoutApi& api, size_t no, Vector available_size,
+                                                          Vector cursor) const
 {
-	return BoxFriend::GetChildInLayout(*this, api, no, GetSize(size), cursor);
+	return BoxFriend::GetChildInLayout(*this, api, no, available_size, cursor);
 }
 
 yuika::Widget& yuika::Box::GetChild(size_t no) const
@@ -808,28 +795,31 @@ yuika::Widget& yuika::Box::GetChild(size_t no) const
 	return *m_children.at(no).widget;
 }
 
-void yuika::Box::OnDraw(DrawApi& api, Rect allowed_draw_rect)
+void yuika::Box::OnDraw(DrawApi& api, Rect available_rect)
 {
-	api.SetHitRectangle({allowed_draw_rect.pos, GetSize(allowed_draw_rect.size)});
+	assert(available_rect.size.x >= m_minimum_size.x - api.Margin(*this).x);
+	assert(available_rect.size.y >= m_minimum_size.y - api.Margin(*this).y);
+
+	api.SetHitRectangle(available_rect);
 
 	// Do layout calculations,
 	// OnDraw() always get called before any GetChildInLayout(),
 	// so this's a good place. Also, note that nomenclature here
 	// is horizontal-centric even if boxes can be vertical
-	if (m_updated_layout_at.x != allowed_draw_rect.size.x || m_updated_layout_at.y != allowed_draw_rect.size.y)
+	if (m_updated_layout_at.x != available_rect.size.x || m_updated_layout_at.y != available_rect.size.y)
 	{
 		// printf("%p Bep bop, doing expensive layout update...\n", reinterpret_cast<void*>(this));
-		m_updated_layout_at = allowed_draw_rect.size;
+		m_updated_layout_at = available_rect.size;
 
 		ChildEntry* row_start_entry = &m_children.at(0);
 		ChildEntry* previous_row_start_entry = &m_children.at(0);
 		row_start_entry->stretch = 0;
 
-		int allowed_width;
+		int available_width;
 		switch (m_direction)
 		{
-		case Direction::Horizontal: allowed_width = GetSize(allowed_draw_rect.size).x; break;
-		case Direction::Vertical: allowed_width = GetSize(allowed_draw_rect.size).y; break;
+		case Direction::Horizontal: available_width = available_rect.size.x; break;
+		case Direction::Vertical: available_width = available_rect.size.y; break;
 		}
 
 		size_t row_no = 0;
@@ -855,13 +845,13 @@ void yuika::Box::OnDraw(DrawApi& api, Rect allowed_draw_rect)
 			}
 
 			// Wrap logic
-			if (m_wrap == true && row_min_width + child_min_width > allowed_width)
+			if (m_wrap == true && row_min_width + child_min_width > available_width)
 			{
 				if (row_stretch_childs_no > 0)
 				{
-					row_start_entry->stretch = std::max(0, allowed_width - row_min_width) / row_stretch_childs_no;
+					row_start_entry->stretch = std::max(0, available_width - row_min_width) / row_stretch_childs_no;
 					row_start_entry->stretch_remainder =
-					    std::max(0, allowed_width - row_min_width) % row_stretch_childs_no;
+					    std::max(0, available_width - row_min_width) % row_stretch_childs_no;
 				}
 
 				row_no += 1;
@@ -887,10 +877,10 @@ void yuika::Box::OnDraw(DrawApi& api, Rect allowed_draw_rect)
 		// One final touch on row logic
 		if (row_stretch_childs_no > 0)
 		{
-			row_start_entry->stretch = std::max(0, allowed_width - row_min_width) / row_stretch_childs_no;
-			row_start_entry->stretch_remainder = std::max(0, allowed_width - row_min_width) % row_stretch_childs_no;
+			row_start_entry->stretch = std::max(0, available_width - row_min_width) / row_stretch_childs_no;
+			row_start_entry->stretch_remainder = std::max(0, available_width - row_min_width) % row_stretch_childs_no;
 
-			if (m_wrap == true) // If wrapping, last row is different (this row)
+			if (m_wrap == true && m_wrap_style == WrapStyle::Justify)
 			{
 				if (previous_row_start_entry == row_start_entry)
 				{
@@ -911,7 +901,7 @@ void yuika::Box::OnDraw(DrawApi& api, Rect allowed_draw_rect)
 
 void yuika::Box::OnLayout(LayoutApi& api)
 {
-	m_minimum_size = {};
+	m_minimum_size = api.Margin(*this);
 
 	for (auto& child_entry : m_children)
 	{
@@ -930,15 +920,22 @@ void yuika::Box::OnLayout(LayoutApi& api)
 		}
 	}
 
-	m_minimum_size += api.Margin(*this);
+	if (m_wrap == true && m_children.size() > 0) // Take size of first child only
+	{
+		switch (m_direction)
+		{
+		case Direction::Horizontal: m_minimum_size.x = m_children[0].widget->GetMinimumSize().x; break;
+		case Direction::Vertical: m_minimum_size.y = m_children[0].widget->GetMinimumSize().y; break;
+		}
+	}
 }
 
-yuika::HBox::HBox(bool wrap) : Box(Direction::Horizontal, wrap)
+yuika::HBox::HBox(bool wrap, WrapStyle wrap_style) : Box(Direction::Horizontal, wrap, wrap_style)
 {
 	SetClassId("HBox");
 }
 
-yuika::VBox::VBox(bool wrap) : Box(Direction::Vertical, wrap)
+yuika::VBox::VBox(bool wrap, WrapStyle wrap_style) : Box(Direction::Vertical, wrap, wrap_style)
 {
 	SetClassId("VBox");
 }
@@ -953,13 +950,21 @@ yuika::Text::Text(std::string text) : Leaf()
 	SetClassId("Text");
 }
 
-void yuika::Text::OnDraw(DrawApi& api, Rect allowed_draw_rect)
+void yuika::Text::OnDraw(DrawApi& api, Rect available_rect)
 {
-	api.SetHitRectangle({allowed_draw_rect.pos, api.TextSize(m_text.c_str())});
+	assert(available_rect.size.x >= m_minimum_size.x - api.Margin(*this).x);
+	assert(available_rect.size.y >= m_minimum_size.y - api.Margin(*this).y);
+
+	api.SetHitRectangle({available_rect.pos, api.TextSize(m_text.c_str())});
+
 #if 0
-	api.DrawCheckerBoardRectangle(DrawApi::RED, {allowed_draw_rect.pos, api.TextSize(m_text.c_str())});
+	api.DrawCheckerBoardRectangle(DrawApi::RED, {available_rect.pos, api.TextSize(m_text.c_str())});
+
+	// Be naughty and draw outside bounds:
+	api.DrawCheckerBoardRectangle(DrawApi::RED, {available_rect.pos - 999 / 2, available_rect.size + 999});
 #endif
-	api.DrawText(DrawApi::BLACK, allowed_draw_rect.pos, m_text.c_str());
+
+	api.DrawText(DrawApi::BLACK, available_rect.pos, m_text.c_str());
 }
 
 void yuika::Text::OnLayout(LayoutApi& api)
@@ -981,28 +986,29 @@ yuika::Button::Button(Style style, EventPropagation default_propagation) : Frame
 	SetClassId("Button");
 }
 
-void yuika::Button::OnDraw(DrawApi& api, Rect allowed_draw_rect)
+void yuika::Button::OnDraw(DrawApi& api, Rect available_rect)
 {
-	const Vector size = GetSize(allowed_draw_rect.size);
+	assert(available_rect.size.x >= m_minimum_size.x - api.Margin(*this).x);
+	assert(available_rect.size.y >= m_minimum_size.y - api.Margin(*this).y);
 
-	api.SetHitRectangle({allowed_draw_rect.pos, size});
-	api.DrawRectangle(DrawApi::BACKGROUND, {allowed_draw_rect.pos, size});
+	api.SetHitRectangle(available_rect);
+	api.DrawRectangle(DrawApi::BACKGROUND, available_rect);
 
 	switch (m_state)
 	{
 	case State::Normal:
 		if (m_style != Style::Flat)
-			api.DrawBorder({allowed_draw_rect.pos, size}, DrawApi::BorderStyle::Outset);
+			api.DrawBorder(available_rect, DrawApi::BorderStyle::Outset);
 		break;
 	case State::Over:
 #if 1 // #ifndef NDEBUG // White for debugging purposes
-		api.DrawRectangle(DrawApi::WHITE, {allowed_draw_rect.pos, size});
+		api.DrawRectangle(DrawApi::WHITE, available_rect);
 #endif
-		api.DrawBorder({allowed_draw_rect.pos, size}, DrawApi::BorderStyle::Outset);
+		api.DrawBorder(available_rect, DrawApi::BorderStyle::Outset);
 		break;
 	case State::Pressed:
-		api.DrawBorder({allowed_draw_rect.pos + 1, size - 2}, DrawApi::BorderStyle::Inset);
-		api.DrawBorder({allowed_draw_rect.pos, size}, DrawApi::BorderStyle::Solid, DrawApi::BLACK);
+		api.DrawBorder(available_rect, DrawApi::BorderStyle::Solid, DrawApi::BLACK);
+		api.DrawBorder({available_rect.pos + 1, available_rect.size - 2}, DrawApi::BorderStyle::Inset);
 		break;
 	}
 }
@@ -1050,14 +1056,14 @@ yuika::EventPropagation yuika::Button::OnMouse(MouseGesture gesture, Vector, uin
 	return m_default_propagation;
 }
 
-yuika::Widget::ChildInLayout yuika::Button::GetChildInLayout(LayoutApi&, size_t, Vector size, Vector) const
+yuika::Widget::ChildInLayout yuika::Button::GetChildInLayout(LayoutApi&, size_t, Vector available_size, Vector) const
 {
 	EXCEPT(m_content == nullptr, 1); // TODO
 
 	if (m_state == State::Pressed)
-		return {*m_content, {1, 1}, m_content->GetSize(size - 2), {}};
+		return {*m_content, {1, 1}, m_content->GetSizeOn(available_size - 2), {}};
 
-	return {*m_content, {}, m_content->GetSize(size), {}};
+	return {*m_content, {}, m_content->GetSizeOn(available_size), {}};
 }
 
 

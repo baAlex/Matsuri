@@ -184,7 +184,7 @@ class Widget
 	{
 		Widget& child;
 		Vector child_offset; // Relative from parent
-		Vector child_size;   // Includes margin
+		Vector child_size;   // Includes child margin
 		Vector next_offset;  // Relative from parent
 	};
 
@@ -196,17 +196,26 @@ class Widget
 
 	virtual size_t GetChildrenNo() const = 0;
 	virtual Widget& GetChild(size_t no) const = 0; // Throws if there is no child
-	virtual ChildInLayout GetChildInLayout(LayoutApi& api, size_t no, Vector size,
+	virtual ChildInLayout GetChildInLayout(LayoutApi& api, size_t no, Vector available_size,
 	                                       Vector cursor) const = 0; // Ditto
 
-	virtual Vector GetMinimumSize() const;               // Includes margin
-	virtual Vector GetSize(Vector available_size) const; // Includes margin
+	virtual Vector GetMinimumSize() const; // Includes margin
+	virtual Vector
+	GetSizeOn(Vector available_size) const; // Size the widget will take given the available size, includes margin.
+	                                        // Size to take depends entirely on widget choice, so this metric
+	                                        // shouldn't be something to be predicted from outside.
 
 	// On- prefixed methods are called from screen, from specific points of execution,
 	// widgets themselves shouldn't call these
 
-	virtual void OnLayout(LayoutApi& api);
-	virtual void OnDraw(DrawApi& api, Rect allowed_draw_rect);
+	virtual void OnLayout(LayoutApi& api); // Place to update 'm_minimum_size', to ask children their sizes,
+	                                       // to calculate all metrics needed later for drawing. OnDraw() can
+	                                       // also be used for this, but it gets called more frequently (per
+	                                       // frame potentially), while OnLayout() only happens on demand
+	                                       // (using SetValidation()), so it's suitable for expensive calculations.
+
+	virtual void OnDraw(DrawApi& api, Rect available_rect);
+
 	virtual EventPropagation OnMouse(MouseGesture gesture, Vector cursor_pos, uint32_t& cookie, const Widget& target);
 
 	virtual Widget& SetStretch(bool x, bool y);
@@ -266,7 +275,7 @@ class Frame : public Widget // Widget with one children
 	}
 
 	Widget& GetChild(size_t no) const override;
-	ChildInLayout GetChildInLayout(LayoutApi& api, size_t no, Vector size, Vector cursor) const override;
+	ChildInLayout GetChildInLayout(LayoutApi& api, size_t no, Vector available_size, Vector cursor) const override;
 	void OnLayout(LayoutApi& api) override;
 
   protected:
@@ -294,7 +303,13 @@ class Box : public Container
 		Vertical
 	};
 
-	Box(Direction direction, bool wrap = false);
+	enum class WrapStyle : uint8_t
+	{
+		Normal,
+		Justify
+	};
+
+	Box(Direction direction, bool wrap = false, WrapStyle wrap_style = WrapStyle::Normal);
 
 	size_t GetChildrenNo() const override;
 	Widget& AddChild(std::unique_ptr<Widget> widget) override;
@@ -308,12 +323,9 @@ class Box : public Container
 	}
 
 	Widget& GetChild(size_t no) const override;
-	ChildInLayout GetChildInLayout(LayoutApi& api, size_t no, Vector size, Vector cursor) const override;
+	ChildInLayout GetChildInLayout(LayoutApi& api, size_t no, Vector available_size, Vector cursor) const override;
 	void OnLayout(LayoutApi& api) override;
-	void OnDraw(DrawApi& api, Rect allowed_draw_rect) override;
-
-	Box& SetWrap(bool);
-	bool GetWrap() const;
+	void OnDraw(DrawApi& api, Rect available_rect) override;
 
   protected:
 	friend BoxFriend; // :)
@@ -334,19 +346,20 @@ class Box : public Container
 	Direction m_direction;
 	std::vector<ChildEntry> m_children;
 	bool m_wrap : 1;
+	WrapStyle m_wrap_style;
 };
 
 
 class HBox : public Box
 {
   public:
-	HBox(bool wrap = false);
+	HBox(bool wrap = false, WrapStyle wrap_style = WrapStyle::Normal);
 };
 
 class VBox : public Box
 {
   public:
-	VBox(bool wrap = false);
+	VBox(bool wrap = false, WrapStyle wrap_style = WrapStyle::Normal);
 };
 
 
@@ -354,7 +367,7 @@ class Text : public Leaf
 {
   public:
 	Text(std::string text);
-	void OnDraw(DrawApi& api, Rect allowed_draw_rect) override;
+	void OnDraw(DrawApi& api, Rect available_rect) override;
 	void OnLayout(LayoutApi& api) override;
 
   private:
@@ -379,8 +392,8 @@ class Button : public Frame
 	};
 
 	Button(Style style = Style::Normal, EventPropagation default_propagation = EventPropagation::TakePlaceAsTarget);
-	Widget::ChildInLayout GetChildInLayout(LayoutApi& api, size_t, Vector size, Vector cursor) const override;
-	void OnDraw(DrawApi& api, Rect allowed_draw_rect) override;
+	Widget::ChildInLayout GetChildInLayout(LayoutApi& api, size_t, Vector available_size, Vector cursor) const override;
+	void OnDraw(DrawApi& api, Rect available_rect) override;
 	EventPropagation OnMouse(MouseGesture gesture, Vector, uint32_t&, const Widget& target) override;
 
   protected:
@@ -444,7 +457,8 @@ class Screen
 		int depth;
 
 		// DrawWidget()
-		Rect last_draw_at;
+		Rect available_draw_rect;
+		Rect clip_rect;
 		Rect hit_rect;
 
 		//
@@ -465,7 +479,7 @@ class Screen
 		int depth;
 
 		// DrawWidget()
-		Rect allowed_draw_rect;
+		Rect available_draw_rect;
 		Rect clip_rect;
 	};
 

@@ -11,7 +11,7 @@ can obtain one at https://opensource.org/license/CDDL-1.0.
 */
 
 #include "ui.hpp"
-#include <algorithm>
+#include <assert.h>
 
 
 namespace yui = yuika;
@@ -117,32 +117,29 @@ class RackFrame : public yui::Frame // Just decoration
 		SetClassId("RackFrame");
 	}
 
-	void OnLayout(yui::LayoutApi&) override
+	void OnLayout(yui::LayoutApi& api) override
 	{
-		m_minimum_size.x = PADDING;
-		m_minimum_size.y = PADDING;
+		m_minimum_size = api.Margin(*this) + PADDING;
 		if (m_content != nullptr)
-			m_minimum_size += m_content->GetMinimumSize() + PADDING;
+			m_minimum_size += m_content->GetMinimumSize();
 	}
 
 	yui::Widget::ChildInLayout GetChildInLayout(yui::LayoutApi&, size_t, yui::Vector size, yui::Vector) const override
 	{
-		return {*m_content, {PADDING / 2, PADDING / 2}, m_content->GetSize(size - PADDING), {}};
+		return {*m_content, {PADDING / 2, PADDING / 2}, m_content->GetSizeOn(size - PADDING), {}};
 	}
 
-	void OnDraw(yui::DrawApi& api, yui::Rect allowed_draw_rect) override
+	void OnDraw(yui::DrawApi& api, yui::Rect available_rect) override
 	{
-		yui::Vector size = GetSize(allowed_draw_rect.size);
-		size.x = std::max(size.x, m_minimum_size.x - PADDING); // Try to preserve minimum size in the cases where
-		size.y = std::max(size.y, m_minimum_size.y - PADDING); // screen gives us less that that... obviously it
-		                                                       // will clip
+		assert(available_rect.size.x >= m_minimum_size.x - api.Margin(*this).x);
+		assert(available_rect.size.y >= m_minimum_size.y - api.Margin(*this).y);
 
-		api.SetHitRectangle({allowed_draw_rect.pos, size});
-		api.DrawRectangle(yui::DrawApi::BACKGROUND, {allowed_draw_rect.pos, size});
-		api.DrawBorder({allowed_draw_rect.pos, size}, yui::DrawApi::BorderStyle::ThickOutset);
+		api.SetHitRectangle(available_rect);
+		api.DrawRectangle(yui::DrawApi::BACKGROUND, available_rect);
+		api.DrawBorder(available_rect, yui::DrawApi::BorderStyle::ThickOutset);
 
 #if 0
-		api.DrawCheckerBoardRectangle(yui::DrawApi::RED, allowed_draw_rect);
+		api.DrawCheckerBoardRectangle(yui::DrawApi::RED, available_rect);
 #endif
 	}
 };
@@ -168,9 +165,8 @@ void UiFrontend::CreateUi(yui::Frame& root)
 	if (true)
 	{
 		// Just another toolbar for debugging purposes
-		auto& dev_toolbar = main_container.AddNewChild<yui::HBox>();
+		auto& dev_toolbar = main_container.AddNewChild<yui::HBox>(true); // Wrap to test clipping
 		dev_toolbar.SetStretch(true, false);
-		dev_toolbar.AddNewChild<yui::Button>().SetStretch(true, true);
 		dev_toolbar.AddNewChild<yui::ButtonWithText>("File");
 		dev_toolbar.AddNewChild<yui::ButtonWithText>("Edit");
 		dev_toolbar.AddNewChild<yui::ButtonWithText>("View");
@@ -183,9 +179,8 @@ void UiFrontend::CreateUi(yui::Frame& root)
 		dev_toolbar.AddNewChild<yui::ButtonWithText>("?");
 	}
 
-	auto& voices = main_container.AddNewChild<yui::HBox>();
+	auto& voices = main_container.AddNewChild<yui::HBox>(true, yui::HBox::WrapStyle::Justify);
 	voices.SetStretch(true, true);
-	voices.SetWrap(true);
 
 	voices.AddNewChild<RackFrame>().SetNewChild<VoiceRack>("Bass Drum").SetCookie(COOKIE_BD);
 	voices.AddNewChild<RackFrame>().SetNewChild<VoiceRack>("Snare Drum").SetCookie(COOKIE_SD);
