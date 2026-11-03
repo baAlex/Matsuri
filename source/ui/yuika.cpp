@@ -41,12 +41,12 @@ class yuika::ScreenFriend
 			hit_rect = rect; // If already set, we overwrite last one (don't worry is validated outside)
 		}
 
-		void DrawRectangle(Colour colour, Rect rect) noexcept override
+		void DrawRectangle(Rect rect, Colour colour) noexcept override
 		{
 			NewDrawRectangle(colour, rect, fwend->m_clip, fwend->m_size, fwend->m_out);
 		}
 
-		void DrawCheckerBoardRectangle(Colour colour, Rect rect) noexcept override
+		void DrawCheckerBoardRectangle(Rect rect, Colour colour) noexcept override
 		{
 			NewDrawBlendRectangle(colour, 128, rect, fwend->m_clip, fwend->m_size, fwend->m_out);
 		}
@@ -56,7 +56,7 @@ class yuika::ScreenFriend
 			NewDrawBorder(rect, style, colour, fwend->m_clip, fwend->m_size, fwend->m_out);
 		}
 
-		void DrawText(Colour colour, Vector pos, const char* text) noexcept override
+		void DrawText(Vector pos, Colour colour, const char* text) noexcept override
 		{
 			auto xf = static_cast<float>(pos.x);
 			auto yf = static_cast<float>(pos.y);
@@ -101,7 +101,7 @@ class yuika::ScreenFriend
 			// TODO, use a hashmap, using GetId() as key first, then GetClassId()
 			if (widget.GetClassId() == "Text")
 				return {18, 18};
-			if (widget.GetClassId() == "RackFrame")
+			if (widget.GetClassId() == "TileFrame")
 				return {16, 16};
 			if (widget.GetClassId() == "Button")
 				return {8, 8};
@@ -115,10 +115,11 @@ class yuika::ScreenFriend
 	static void DrawWidget(DrawApiImplementation& api, Widget* widget, Screen::MiniTreeEntry* mini, Rect available_rect,
 	                       Rect clip_rect)
 	{
-		// Screen::CreateMiniTree() is the full version of this function
+		// Derived from Screen::CreateMiniTree(), also, both need to
+		// traverse/build the mini-tree in the same way
 
 		assert(mini->widget == widget);
-		size_t cursor = 1;
+		size_t stack_cursor = 1;
 
 		// This is a bit hacky, but we need to find where children's
 		// mini tree entries start
@@ -135,9 +136,9 @@ class yuika::ScreenFriend
 		}
 
 		// Now widget as normal
-		while (cursor > 0)
+		while (stack_cursor > 0)
 		{
-			Screen::StackEntry stack_entry = api.fwend->m_stack[--cursor];
+			Screen::StackEntry stack_entry = api.fwend->m_stack[--stack_cursor];
 
 			// Draw widget
 			api.hit_rect = {};
@@ -156,36 +157,44 @@ class yuika::ScreenFriend
 
 			// Iterate children
 			const size_t childs_no = stack_entry.widget->GetChildrenNo();
-			if (cursor + childs_no >= Screen::STACK_LEN)
+			if (stack_cursor + childs_no >= Screen::STACK_LEN)
 				throw 1; // TODO
 
-			auto parent_available_draw_rect = stack_entry.available_draw_rect;
-			auto parent_clip_rect = stack_entry.clip_rect;
+			Rect* parent_available_draw_rect = &stack_entry.available_draw_rect; // Just for the name
+			const Rect* parent_clip_rect = &stack_entry.clip_rect;               // Same
+			Vector position = {};
 
-			cursor += childs_no;
+			stack_cursor += childs_no;
 			for (size_t i = 0; i < childs_no; i += 1)
 			{
-				const auto [child, child_offset, child_size, next_offset] = stack_entry.widget->GetChildInLayout(
-				    api, i, parent_available_draw_rect.size, parent_available_draw_rect.pos);
+				const auto [child, child_offset, child_size, next_offset] =
+				    stack_entry.widget->GetChildInLayout(api, i, parent_available_draw_rect->size, position);
 
 				const Vector child_margin = api.Margin(child);
+				Vector child_size_draw = child_size;
+				{
+					const Vector min_size = child.GetMinimumSize();
+					child_size_draw.x = std::max(child_size_draw.x, min_size.x);
+					child_size_draw.y = std::max(child_size_draw.y, min_size.y);
+				}
 
-				Screen::StackEntry* child_stack_entry = api.fwend->m_stack + cursor - 1 - i;
+				Screen::StackEntry* child_stack_entry = api.fwend->m_stack + stack_cursor - 1 - i;
 
 				// Stack children
 				child_stack_entry->widget = &child;
 				child_stack_entry->mini = api.fwend->m_mini_tree + mini_tree_index;
 
 				child_stack_entry->available_draw_rect = {
-				    parent_available_draw_rect.pos + child_offset + child_margin / 2, child_size - child_margin};
+				    parent_available_draw_rect->pos + child_offset + child_margin / 2, child_size_draw - child_margin};
 
-				child_stack_entry->clip_rect = {parent_available_draw_rect.pos + child_offset,
+				child_stack_entry->clip_rect = {parent_available_draw_rect->pos + child_offset,
 				                                child_size}; // Different to above line this one keeps margins
-				child_stack_entry->clip_rect = child_stack_entry->clip_rect.Intersection(parent_clip_rect);
+				child_stack_entry->clip_rect = child_stack_entry->clip_rect.Intersection(*parent_clip_rect);
 
-				// Move draw cursor
-				parent_available_draw_rect.pos += next_offset;
-				parent_available_draw_rect.size -= next_offset; // TODO?
+				// Update counters
+				parent_available_draw_rect->pos += next_offset;
+				parent_available_draw_rect->size -= next_offset; // TODO?
+				position += next_offset;
 
 				// Next mini tree entry
 				mini_tree_index++;
@@ -250,7 +259,7 @@ void yuika::Screen::CreateMiniTree()
 	// end we can identify on which widget we are without asking it to widgets
 	// themselves
 
-	size_t cursor = 1;
+	size_t stack_cursor = 1;
 	m_mini_tree_len = 1;
 
 	// Add root first
@@ -269,9 +278,9 @@ void yuika::Screen::CreateMiniTree()
 	}
 
 	// Now widgets as normal
-	while (cursor > 0)
+	while (stack_cursor > 0)
 	{
-		Screen::StackEntry stack_entry = m_stack[--cursor];
+		Screen::StackEntry stack_entry = m_stack[--stack_cursor];
 
 		// Update mini tree entry,
 		// fields that weren't know when mini tree entry was created
@@ -280,15 +289,16 @@ void yuika::Screen::CreateMiniTree()
 
 		// Iterate children
 		const size_t childs_no = stack_entry.widget->GetChildrenNo();
-		if (cursor + childs_no >= Screen::STACK_LEN)
+		if (stack_cursor + childs_no >= Screen::STACK_LEN)
 			throw 1; // TODO
 
-		cursor += childs_no;
+		stack_cursor += childs_no;
 		for (size_t i = 0; i < childs_no; i += 1)
 		{
 			Widget& child = stack_entry.widget->GetChild(i);
 
-			Screen::StackEntry* child_stack_entry = m_stack + cursor - 1 - i; // TODO, clang-tidy has an issue with this
+			Screen::StackEntry* child_stack_entry =
+			    m_stack + stack_cursor - 1 - i; // TODO, clang-tidy has an issue with this
 
 			// Stack children,
 			// just for iteration in this function
@@ -363,7 +373,7 @@ yuika::Rect yuika::Screen::Draw(Vector size, uint32_t* out)
 		m_out = out;
 
 		// Draw
-		draw_api.DrawRectangle(DrawApi::BEVEL_MID, {{0, 0}, m_size});
+		draw_api.DrawRectangle({{0, 0}, m_size}, DrawApi::BEVEL_MID);
 
 		ScreenFriend::DrawWidget(draw_api, m_root, m_mini_tree, Rect{{}, m_size}, Rect{{}, m_size});
 		NewColourConversion(out, m_size, m_masks, m_size.x);
@@ -387,11 +397,10 @@ yuika::Rect yuika::Screen::Draw(Vector size, uint32_t* out)
 				continue;
 
 			ScreenFriend::DrawWidget(draw_api, i->widget, i, i->available_draw_rect, i->clip_rect);
-			NewColourConversion(
-			    out + static_cast<size_t>(i->available_draw_rect.pos.x + m_size.x * i->available_draw_rect.pos.y),
-			    i->available_draw_rect.size, m_masks, m_size.x);
+			changed_rect = changed_rect.Union(i->clip_rect);
 
-			changed_rect = i->available_draw_rect.Union(changed_rect);
+			NewColourConversion(out + static_cast<size_t>(i->clip_rect.pos.x + m_size.x * i->clip_rect.pos.y),
+			                    i->clip_rect.size, m_masks, m_size.x);
 		}
 
 		// Done!
@@ -633,24 +642,24 @@ void yuika::Widget::OnLayout(LayoutApi& api)
 	m_minimum_size = api.Margin(*this);
 }
 
-
-// ############################
-
-
-size_t yuika::Leaf::GetChildrenNo() const
+size_t yuika::Widget::GetChildrenNo() const
 {
 	return 0;
 }
 
-yuika::Widget::ChildInLayout yuika::Leaf::GetChildInLayout(LayoutApi&, size_t, Vector, Vector) const
+yuika::Widget::ChildInLayout yuika::Widget::GetChildInLayout(LayoutApi&, size_t, Vector, Vector) const
 {
 	throw 1; // TODO
 }
 
-yuika::Widget& yuika::Leaf::GetChild(size_t) const
+yuika::Widget& yuika::Widget::GetChild(size_t) const
 {
 	throw 1; // TODO
 }
+
+
+// ############################
+
 
 yuika::Spacer::Spacer(bool x, bool y)
 {
@@ -725,7 +734,8 @@ class yuika::BoxFriend
 {
   public:
 	template <typename T>
-	static Widget::ChildInLayout GetChildInLayout(T& fwend, LayoutApi&, size_t no, Vector available_size, Vector cursor)
+	static Widget::ChildInLayout GetChildInLayout(T& fwend, LayoutApi&, size_t no, Vector available_size,
+	                                              Vector position)
 	{
 		EXCEPT(no >= fwend.m_children.size(), 1); // TODO
 		auto& child_entry = fwend.m_children.at(no);
@@ -750,7 +760,7 @@ class yuika::BoxFriend
 			if (fwend.m_wrap == true && no + 1 < fwend.m_children.size() &&
 			    fwend.m_children.at(no + 1).row != child_entry.row)
 			{
-				next_offset.x -= cursor.x + next_offset.x;
+				next_offset.x -= position.x + next_offset.x;
 				next_offset.y = fwend.m_minimum_size.y; // Works, as minimum size is calculated without wrap
 				                                        // consideration (viewing box as a single row).
 				                                        // Tho, with this, all rows will have the same height.
@@ -772,7 +782,7 @@ class yuika::BoxFriend
 			if (fwend.m_wrap == true && no + 1 < fwend.m_children.size() &&
 			    fwend.m_children.at(no + 1).row != child_entry.row)
 			{
-				next_offset.y -= cursor.y + next_offset.y;
+				next_offset.y -= position.y + next_offset.y;
 				next_offset.x = fwend.m_minimum_size.x;
 			}
 		}
@@ -784,9 +794,9 @@ class yuika::BoxFriend
 };
 
 yuika::Widget::ChildInLayout yuika::Box::GetChildInLayout(LayoutApi& api, size_t no, Vector available_size,
-                                                          Vector cursor) const
+                                                          Vector position) const
 {
-	return BoxFriend::GetChildInLayout(*this, api, no, available_size, cursor);
+	return BoxFriend::GetChildInLayout(*this, api, no, available_size, position);
 }
 
 yuika::Widget& yuika::Box::GetChild(size_t no) const
@@ -944,7 +954,7 @@ yuika::VBox::VBox(bool wrap, WrapStyle wrap_style) : Box(Direction::Vertical, wr
 // ############################
 
 
-yuika::Text::Text(std::string text) : Leaf()
+yuika::Text::Text(std::string text) : Widget()
 {
 	m_text = std::move(text);
 	SetClassId("Text");
@@ -964,7 +974,7 @@ void yuika::Text::OnDraw(DrawApi& api, Rect available_rect)
 	api.DrawCheckerBoardRectangle(DrawApi::RED, {available_rect.pos - 999 / 2, available_rect.size + 999});
 #endif
 
-	api.DrawText(DrawApi::BLACK, available_rect.pos, m_text.c_str());
+	api.DrawText(available_rect.pos, DrawApi::BLACK, m_text.c_str());
 }
 
 void yuika::Text::OnLayout(LayoutApi& api)
@@ -992,7 +1002,7 @@ void yuika::Button::OnDraw(DrawApi& api, Rect available_rect)
 	assert(available_rect.size.y >= m_minimum_size.y - api.Margin(*this).y);
 
 	api.SetHitRectangle(available_rect);
-	api.DrawRectangle(DrawApi::BACKGROUND, available_rect);
+	api.DrawRectangle(available_rect, DrawApi::BACKGROUND);
 
 	switch (m_state)
 	{
@@ -1002,7 +1012,7 @@ void yuika::Button::OnDraw(DrawApi& api, Rect available_rect)
 		break;
 	case State::Over:
 #if 1 // #ifndef NDEBUG // White for debugging purposes
-		api.DrawRectangle(DrawApi::WHITE, available_rect);
+		api.DrawRectangle(available_rect, DrawApi::WHITE);
 #endif
 		api.DrawBorder(available_rect, DrawApi::BorderStyle::Outset);
 		break;

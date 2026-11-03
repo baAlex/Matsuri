@@ -133,8 +133,8 @@ class DrawApi : public LayoutApi
 	static constexpr Colour BEVEL_LIGHT = WHITE;
 
 	virtual void SetHitRectangle(Rect rect) = 0;
-	virtual void DrawRectangle(Colour colour, Rect rect) = 0;
-	virtual void DrawCheckerBoardRectangle(Colour colour, Rect rect) = 0;
+	virtual void DrawRectangle(Rect rect, Colour colour) = 0;
+	virtual void DrawCheckerBoardRectangle(Rect rect, Colour colour) = 0;
 
 	enum class BorderStyle : uint8_t
 	{
@@ -145,7 +145,7 @@ class DrawApi : public LayoutApi
 	};
 
 	virtual void DrawBorder(Rect rect, BorderStyle style, Colour colour = BLACK) = 0;
-	virtual void DrawText(Colour colour, Vector pos, const char* text) = 0;
+	virtual void DrawText(Vector pos, Colour colour, const char* text) = 0;
 };
 
 
@@ -184,7 +184,8 @@ class Widget
 	{
 		Widget& child;
 		Vector child_offset; // Relative from parent
-		Vector child_size;   // Includes child margin
+		Vector child_size;   // Includes child margin, parents can fill this
+		                     // with smaller sizes than child minimum size
 		Vector next_offset;  // Relative from parent
 	};
 
@@ -194,10 +195,11 @@ class Widget
 		Layout
 	};
 
-	virtual size_t GetChildrenNo() const = 0;
-	virtual Widget& GetChild(size_t no) const = 0; // Throws if there is no child
-	virtual ChildInLayout GetChildInLayout(LayoutApi& api, size_t no, Vector available_size,
-	                                       Vector cursor) const = 0; // Ditto
+	virtual size_t GetChildrenNo() const;
+	virtual Widget& GetChild(size_t no) const; // Throws if there is no child
+	virtual ChildInLayout
+	GetChildInLayout(LayoutApi& api, size_t no, Vector available_size,
+	                 Vector position) const; // Throws if there is no child, 'position' is relative from parent
 
 	virtual Vector GetMinimumSize() const; // Includes margin
 	virtual Vector
@@ -245,15 +247,7 @@ class Widget
 };
 
 
-class Leaf : public Widget // Widget without children
-{
-  public:
-	size_t GetChildrenNo() const override; // Always returns zero
-	Widget& GetChild(size_t) const override;
-	ChildInLayout GetChildInLayout(LayoutApi&, size_t, Vector, Vector) const override;
-};
-
-class Spacer : public Leaf
+class Spacer : public Widget
 {
   public:
 	Spacer(bool stretch_x = true, bool stretch_y = true);
@@ -275,7 +269,7 @@ class Frame : public Widget // Widget with one children
 	}
 
 	Widget& GetChild(size_t no) const override;
-	ChildInLayout GetChildInLayout(LayoutApi& api, size_t no, Vector available_size, Vector cursor) const override;
+	ChildInLayout GetChildInLayout(LayoutApi& api, size_t no, Vector available_size, Vector position) const override;
 	void OnLayout(LayoutApi& api) override;
 
   protected:
@@ -323,7 +317,7 @@ class Box : public Container
 	}
 
 	Widget& GetChild(size_t no) const override;
-	ChildInLayout GetChildInLayout(LayoutApi& api, size_t no, Vector available_size, Vector cursor) const override;
+	ChildInLayout GetChildInLayout(LayoutApi& api, size_t no, Vector available_size, Vector position) const override;
 	void OnLayout(LayoutApi& api) override;
 	void OnDraw(DrawApi& api, Rect available_rect) override;
 
@@ -363,7 +357,7 @@ class VBox : public Box
 };
 
 
-class Text : public Leaf
+class Text : public Widget
 {
   public:
 	Text(std::string text);
@@ -392,7 +386,8 @@ class Button : public Frame
 	};
 
 	Button(Style style = Style::Normal, EventPropagation default_propagation = EventPropagation::TakePlaceAsTarget);
-	Widget::ChildInLayout GetChildInLayout(LayoutApi& api, size_t, Vector available_size, Vector cursor) const override;
+	Widget::ChildInLayout GetChildInLayout(LayoutApi& api, size_t, Vector available_size,
+	                                       Vector position) const override;
 	void OnDraw(DrawApi& api, Rect available_rect) override;
 	EventPropagation OnMouse(MouseGesture gesture, Vector, uint32_t&, const Widget& target) override;
 

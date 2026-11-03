@@ -56,10 +56,10 @@ class Knob : public yui::Button
 	}
 };
 
-class VoiceRack : public yui::HBox
+class VoiceTile : public yui::HBox
 {
   public:
-	VoiceRack(const char* label)
+	VoiceTile(const char* label)
 	{
 		SetStretch(true, false);
 
@@ -96,25 +96,25 @@ class VoiceRack : public yui::HBox
 	}
 };
 
-class AboutRack : public yui::HBox
+class AboutTile : public yui::HBox
 {
   public:
-	AboutRack()
+	AboutTile()
 	{
 		AddNewChild<yui::ButtonWithText>("Matsuri", yui::Button::Style::Flat);
 	}
 };
 
-class RackFrame : public yui::Frame // Just decoration
+class TileFrame : public yui::Frame // Just decoration
 {
   public:
 	static constexpr int PADDING = 16; // Is not a good idea to bloat yuika with proper padding right now,
 	                                   // let's keep it on the widget side of things
 
-	RackFrame()
+	TileFrame()
 	{
 		SetStretch(true, false);
-		SetClassId("RackFrame");
+		SetClassId("TileFrame");
 	}
 
 	void OnLayout(yui::LayoutApi& api) override
@@ -135,11 +135,48 @@ class RackFrame : public yui::Frame // Just decoration
 		assert(available_rect.size.y >= m_minimum_size.y - api.Margin(*this).y);
 
 		api.SetHitRectangle(available_rect);
-		api.DrawRectangle(yui::DrawApi::BACKGROUND, available_rect);
+		api.DrawRectangle(available_rect, yui::DrawApi::BACKGROUND);
 		api.DrawBorder(available_rect, yui::DrawApi::BorderStyle::ThickOutset);
 
 #if 0
 		api.DrawCheckerBoardRectangle(yui::DrawApi::RED, available_rect);
+#endif
+	}
+};
+
+
+class ScrollableArea : public yui::Frame
+{
+  public:
+	static constexpr int PADDING = 16;
+
+	ScrollableArea()
+	{
+		SetStretch(true, true);
+		SetClassId("ScrollableArea");
+	}
+
+	void OnLayout(yui::LayoutApi& api) override
+	{
+		m_minimum_size = api.Margin(*this) + PADDING; // Ignoring child size on purpose
+	}
+
+	yui::Widget::ChildInLayout GetChildInLayout(yui::LayoutApi&, size_t, yui::Vector size, yui::Vector) const override
+	{
+		return {*m_content, {PADDING / 2, PADDING / 2}, size - PADDING, {}}; // We don't ask child regarding size
+	}
+
+	void OnDraw(yui::DrawApi& api, yui::Rect available_rect) override
+	{
+		assert(available_rect.size.x >= m_minimum_size.x - api.Margin(*this).x);
+		assert(available_rect.size.y >= m_minimum_size.y - api.Margin(*this).y);
+
+		api.SetHitRectangle(available_rect);
+
+#if 1
+		api.DrawBorder(available_rect, yui::DrawApi::BorderStyle::Solid, yui::DrawApi::RED);
+		api.DrawCheckerBoardRectangle({available_rect.pos + PADDING / 2, available_rect.size - PADDING},
+		                              yui::DrawApi::RED);
 #endif
 	}
 };
@@ -179,17 +216,18 @@ void UiFrontend::CreateUi(yui::Frame& root)
 		dev_toolbar.AddNewChild<yui::ButtonWithText>("?");
 	}
 
-	auto& voices = main_container.AddNewChild<yui::HBox>(true, yui::HBox::WrapStyle::Justify);
+	auto& scroll = main_container.AddNewChild<ScrollableArea>();
+	auto& voices = scroll.SetNewChild<yui::HBox>(true, yui::HBox::WrapStyle::Justify);
 	voices.SetStretch(true, true);
 
-	voices.AddNewChild<RackFrame>().SetNewChild<VoiceRack>("Bass Drum").SetCookie(COOKIE_BD);
-	voices.AddNewChild<RackFrame>().SetNewChild<VoiceRack>("Snare Drum").SetCookie(COOKIE_SD);
-	voices.AddNewChild<RackFrame>().SetNewChild<VoiceRack>("Hat Closed").SetCookie(COOKIE_HC);
-	voices.AddNewChild<RackFrame>().SetNewChild<VoiceRack>("Hat Open").SetCookie(COOKIE_HO);
-	voices.AddNewChild<RackFrame>().SetNewChild<VoiceRack>("Cymbal").SetCookie(COOKIE_CY);
-	voices.AddNewChild<RackFrame>().SetNewChild<VoiceRack>("Tom High").SetCookie(COOKIE_TH);
-	voices.AddNewChild<RackFrame>().SetNewChild<VoiceRack>("Tom Low").SetCookie(COOKIE_TL);
-	voices.AddNewChild<RackFrame>().SetNewChild<AboutRack>();
+	voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Bass Drum").SetCookie(COOKIE_BD);
+	voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Snare Drum").SetCookie(COOKIE_SD);
+	voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Hat Closed").SetCookie(COOKIE_HC);
+	voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Hat Open").SetCookie(COOKIE_HO);
+	voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Cymbal").SetCookie(COOKIE_CY);
+	voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Tom High").SetCookie(COOKIE_TH);
+	voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Tom Low").SetCookie(COOKIE_TL);
+	voices.AddNewChild<TileFrame>().SetNewChild<AboutTile>();
 
 	// I cannot think on a purpose for a status bar, so far it only
 	// helps on debuging the layout
