@@ -113,7 +113,7 @@ class TileFrame : public yui::Frame // Just decoration
 
 	TileFrame()
 	{
-		SetStretch(true, false);
+		// SetStretch(true, false);
 		SetClassId("TileFrame");
 	}
 
@@ -152,8 +152,8 @@ class ScrollableArea : public yui::Frame
 
 	ScrollableArea()
 	{
-		SetStretch(true, true);
 		SetClassId("ScrollableArea");
+		SetStretch(true, true);
 	}
 
 	void OnLayout(yui::LayoutApi& api) override
@@ -179,6 +179,54 @@ class ScrollableArea : public yui::Frame
 		                              yui::DrawApi::RED);
 #endif
 	}
+};
+
+
+class ScrollBar : public yui::Widget
+{
+  protected:
+	yui::VBox m_box; // A component because I don't want to expose Box's AddChild(),
+	                 // also the reason of inherit from Widget
+
+  public:
+	ScrollBar()
+	{
+		SetClassId("ScrollBar");
+		m_box.SetStretch(false, true);
+
+		m_box.AddNewChild<yui::ButtonWithText>("<");
+		auto& centre = m_box.AddNewChild<yui::Button>();
+		m_box.AddNewChild<yui::ButtonWithText>(">");
+
+		centre.SetStretch(true, true);
+	}
+
+	// clang-format off
+	size_t GetChildrenNo() const override      { return m_box.GetChildrenNo(); }
+	Widget& GetChild(size_t no) const override { return m_box.GetChild(no); }
+
+	ChildInLayout GetChildInLayout(yui::LayoutApi& api, size_t no, yui::Vector available_size,
+	                               yui::Vector position) const override
+	{
+		return m_box.GetChildInLayout(api, no, available_size, position);
+	}
+
+	yui::Vector GetMinimumSize() const override                      { return m_box.GetMinimumSize(); }
+	yui::Vector GetSizeOn(yui::Vector available_size) const override { return m_box.GetSizeOn(available_size); }
+
+	void OnLayout(yui::LayoutApi& api) override                       { return m_box.OnLayout(api); }
+	void OnDraw(yui::DrawApi& api, yui::Rect available_rect) override { return m_box.OnDraw(api, available_rect); }
+
+	yui::EventPropagation OnMouse(yui::MouseGesture gesture, yui::Vector cursor_pos, uint32_t& cookie,
+	                              const yui::Widget& target) override
+	{
+		return m_box.OnMouse(gesture, cursor_pos, cookie, target);
+	}
+
+	Widget& SetStretch(bool x, bool y) override { return m_box.SetStretch(x, y); }
+	bool GetStretchX() const override           { return m_box.GetStretchX(); }
+	bool GetStretchY() const override           { return m_box.GetStretchY(); }
+	// clang-format on
 };
 
 
@@ -216,18 +264,28 @@ void UiFrontend::CreateUi(yui::Frame& root)
 		dev_toolbar.AddNewChild<yui::ButtonWithText>("?");
 	}
 
-	auto& scroll = main_container.AddNewChild<ScrollableArea>();
-	auto& voices = scroll.SetNewChild<yui::HBox>(true, yui::HBox::WrapStyle::Justify);
-	voices.SetStretch(true, true);
+	auto& scrollable_hbox = main_container.AddNewChild<yui::HBox>();
+	scrollable_hbox.SetStretch(true, true);
 
-	voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Bass Drum").SetCookie(COOKIE_BD);
-	voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Snare Drum").SetCookie(COOKIE_SD);
-	voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Hat Closed").SetCookie(COOKIE_HC);
-	voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Hat Open").SetCookie(COOKIE_HO);
-	voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Cymbal").SetCookie(COOKIE_CY);
-	voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Tom High").SetCookie(COOKIE_TH);
-	voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Tom Low").SetCookie(COOKIE_TL);
-	voices.AddNewChild<TileFrame>().SetNewChild<AboutTile>();
+	scrollable_hbox.AddNewChild<ScrollBar>(); // To the left, for debugging purposes, it
+	                                          // should expose ScrollableArea's corner cases
+
+	auto& scrollable_area = scrollable_hbox.AddNewChild<ScrollableArea>();
+	{
+		auto& voices = scrollable_area.SetNewChild<yui::HBox>(true, yui::HBox::WrapStyle::Justify);
+		voices.SetStretch(true, true);
+
+		voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Bass Drum").SetCookie(COOKIE_BD);
+		voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Snare Drum").SetCookie(COOKIE_SD);
+		voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Hat Closed").SetCookie(COOKIE_HC);
+		voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Hat Open").SetCookie(COOKIE_HO);
+		voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Cymbal").SetCookie(COOKIE_CY);
+		voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Tom High").SetCookie(COOKIE_TH);
+		voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Tom Low").SetCookie(COOKIE_TL);
+		voices.AddNewChild<TileFrame>().SetNewChild<AboutTile>();
+	}
+
+	scrollable_hbox.AddNewChild<ScrollBar>(); // And again
 
 	// I cannot think on a purpose for a status bar, so far it only
 	// helps on debuging the layout
