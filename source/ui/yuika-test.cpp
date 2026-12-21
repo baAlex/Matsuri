@@ -135,7 +135,12 @@ SDL_AppResult SDL_AppEvent(void* app_raw, SDL_Event* event)
 	}
 	else if (event->type == SDL_EVENT_MOUSE_MOTION)
 	{
-		app->screen.MouseMoves({static_cast<int>(event->button.x), static_cast<int>(event->button.y)});
+		app->screen.MouseMoves({static_cast<int>(event->motion.x), static_cast<int>(event->motion.y)});
+	}
+	else if (event->type == SDL_EVENT_MOUSE_WHEEL)
+	{
+		app->screen.MouseScroll({static_cast<int>(event->wheel.mouse_x), static_cast<int>(event->wheel.mouse_y)},
+		                        {static_cast<int>(event->wheel.x), static_cast<int>(event->wheel.y)});
 	}
 	else if (event->type == SDL_EVENT_WINDOW_RESIZED)
 	{

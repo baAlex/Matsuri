@@ -98,6 +98,9 @@ enum class MouseGesture : uint8_t
 
 	Enters, // Enters the widget
 	Leaves, // Guess it
+
+	ScrollUp,
+	ScrollDown
 };
 
 enum class EventPropagation : uint8_t
@@ -129,10 +132,12 @@ class DrawApi : public LayoutApi
 	static constexpr Colour GREEN = 0xFF00FF00;
 	static constexpr Colour BLUE = 0xFF0000FF;
 	static constexpr Colour PINK = 0xFFFF00FF;
-	static constexpr Colour BACKGROUND = 0xFFD4D0C8; // Windows 2000
+
 	static constexpr Colour BEVEL_MID = 0xFF808080;
 	static constexpr Colour BEVEL_SHADOW = 0xFF404040;
 	static constexpr Colour BEVEL_LIGHT = WHITE;
+	static constexpr Colour BUTTON_BACKGROUND = 0xFFD4D0C8; // Windows 2000
+	static constexpr Colour SCROLL_AREA_BACKGROUND = BEVEL_MID;
 
 	virtual void SetHitRectangle(Rect rect) = 0;
 	virtual void DrawRectangle(Rect rect, Colour colour) = 0;
@@ -302,6 +307,10 @@ class Box : public Container
 
 	Box(Direction direction, bool wrap = false, WrapStyle wrap_style = WrapStyle::Normal);
 
+	void SetScroll(bool x, bool y);
+	bool GetScrollX() const;
+	bool GetScrollY() const;
+
 	size_t GetChildrenNo() const override;
 	Widget& AddChild(std::unique_ptr<Widget> widget) override;
 
@@ -317,6 +326,7 @@ class Box : public Container
 	ChildInLayout GetChildInLayout(LayoutApi& api, size_t no, Vector available_size, Vector position) const override;
 	Vector OnLayout(LayoutApi& api, Metric, Vector) const override;
 	void OnDraw(DrawApi& api, Rect available_rect) override;
+	EventPropagation OnMouse(MouseGesture gesture, Vector, uint32_t&, const Widget&) override;
 
   protected:
 	friend BoxFriend; // :)
@@ -336,8 +346,13 @@ class Box : public Container
 
 	Direction m_direction;
 	std::vector<ChildEntry> m_children;
+
 	bool m_wrap : 1;
+	bool m_scrollable_x : 1;
+	bool m_scrollable_y : 1;
+
 	WrapStyle m_wrap_style;
+	Vector m_scroll;
 };
 
 
@@ -416,6 +431,7 @@ class Screen
 	void MousePress(Vector cursor_pos);
 	void MouseRelease(Vector cursor_pos);
 	void MouseMoves(Vector cursor_pos);
+	void MouseScroll(Vector cursor_pos, Vector scroll);
 
 	Frame& GetRoot();
 

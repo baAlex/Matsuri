@@ -154,7 +154,7 @@ class TileFrame : public yui::Frame // Just decoration
 		assert(available_rect.size.y >= api.MinimumSize(*this).y - api.Margin(*this).y);
 
 		api.SetHitRectangle(available_rect);
-		api.DrawRectangle(available_rect, yui::DrawApi::BACKGROUND);
+		api.DrawRectangle(available_rect, yui::DrawApi::BUTTON_BACKGROUND);
 		api.DrawBorder(available_rect, yui::DrawApi::BorderStyle::ThickOutset);
 
 #if 0
@@ -164,38 +164,24 @@ class TileFrame : public yui::Frame // Just decoration
 };
 
 
-class ScrollableArea : public yui::Frame
+class ScrollFrame : public yui::Frame // Just decoration, a border
 {
   public:
-	static constexpr int PADDING = 16;
+	static constexpr int PADDING = 2;
 
-	ScrollableArea()
+	ScrollFrame()
 	{
-		SetClassId("ScrollableArea");
+		SetClassId("ScrollFrame");
 		SetStretch(true, true);
 	}
 
 	yui::Vector OnLayout(yui::LayoutApi& api, Metric m, yui::Vector available_size) const override
 	{
-		yui::Vector ret;
-
 		switch (m)
 		{
-		case Metric::MinimumSize:
-		{
-			ret = api.Margin(*this) + PADDING; // Ignoring child size on purpose
-			break;
+		case Metric::MinimumSize: return yui::Frame::OnLayout(api, m, available_size) + yui::Vector{PADDING, PADDING};
+		case Metric::SizeOn: return yui::Frame::OnLayout(api, m, available_size);
 		}
-		case Metric::SizeOn:
-		{
-			ret = api.MinimumSize(*this);
-			ret.x = (GetStretchX() == true && available_size.x > ret.x) ? available_size.x : ret.x;
-			ret.y = (GetStretchY() == true && available_size.y > ret.y) ? available_size.y : ret.y;
-			break;
-		}
-		}
-
-		return ret;
 	}
 
 	yui::Widget::ChildInLayout GetChildInLayout(yui::LayoutApi&, size_t, yui::Vector size, yui::Vector) const override
@@ -209,12 +195,7 @@ class ScrollableArea : public yui::Frame
 		assert(available_rect.size.y >= api.MinimumSize(*this).y - api.Margin(*this).y);
 
 		api.SetHitRectangle(available_rect);
-
-#ifndef NDEBUG
 		api.DrawBorder(available_rect, yui::DrawApi::BorderStyle::Solid, yui::DrawApi::RED);
-		api.DrawCheckerBoardRectangle({available_rect.pos + PADDING / 2, available_rect.size - PADDING},
-		                              yui::DrawApi::RED);
-#endif
 	}
 };
 
@@ -274,13 +255,14 @@ void UiFrontend::CreateUi(yui::Frame& root)
 
 #ifndef NDEBUG
 	scrollable_hbox.AddNewChild<ScrollBar>(); // To the left, for debugging purposes, it
-	                                          // should expose ScrollableArea's corner cases
+	                                          // should expose ScrollFrame's corner cases
 #endif
 
-	auto& scrollable_area = scrollable_hbox.AddNewChild<ScrollableArea>();
+	auto& scrollable_area = scrollable_hbox.AddNewChild<ScrollFrame>();
 	{
 		auto& voices = scrollable_area.SetNewChild<yui::HBox>(true, yui::HBox::WrapStyle::Justify);
 		voices.SetStretch(true, true);
+		voices.SetScroll(false, true);
 
 		voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Bass Drum").SetCookie(COOKIE_BD);
 		voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Snare Drum").SetCookie(COOKIE_SD);

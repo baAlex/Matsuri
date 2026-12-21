@@ -154,6 +154,9 @@ class yuika::ScreenFriend
 			stack_entry.widget->OnDraw(api, stack_entry.available_draw_rect);
 			stack_entry.widget->SetValidation(Widget::Validation::Draw, true);
 
+			if (false)
+				api.DrawBorder(stack_entry.available_draw_rect, DrawApi::BorderStyle::Solid, DrawApi::GREEN);
+
 			// Update mini tree entry
 			if (stack_entry.mini != nullptr)
 			{
@@ -382,7 +385,7 @@ yuika::Rect yuika::Screen::Draw(Vector size, uint32_t* out)
 		m_out = out;
 
 		// Draw
-		draw_api.DrawRectangle({{0, 0}, m_size}, DrawApi::BEVEL_MID);
+		draw_api.DrawRectangle({{0, 0}, m_size}, DrawApi::WHITE);
 
 		ScreenFriend::DrawWidget(draw_api, m_root, m_mini_tree, Rect{{}, m_size}, Rect{{}, m_size});
 		NewColourConversion(out, m_size, m_masks, m_size.x);
@@ -531,6 +534,36 @@ void yuika::Screen::MouseMoves(Vector cursor_pos)
 			}
 		}
 	}
+}
+
+void yuika::Screen::MouseScroll(Vector cursor_pos, Vector scroll)
+{
+	// TODO, copy-paste, copy-paste, copy-paste (merge it with MousePress)
+
+	// Find target, going down the mini tree
+	MiniTreeEntry* target = nullptr;
+	for (MiniTreeEntry* next = m_mini_tree; next != nullptr;)
+	{
+		target = next;
+
+		// Iterate children
+		next = nullptr;
+		MiniTreeEntry* child = target->last_child;
+		for (size_t child_no = 0; child_no < target->widget->GetChildrenNo(); child_no += 1, child -= 1)
+		{
+			if (child->hit_rect.IsPointInside(cursor_pos) == true)
+			{
+				next = child;
+				break;
+			}
+		}
+	}
+
+	// Scroll event
+	if (scroll.y > 0) // TODO, I'm not sure if widgets need to know how much the mouse scrolls
+		Bubble(MouseGesture::ScrollUp, cursor_pos, target);
+	else if (scroll.y < 0)
+		Bubble(MouseGesture::ScrollDown, cursor_pos, target);
 }
 
 
@@ -738,7 +771,10 @@ yuika::Box::Box(Direction direction, bool wrap, WrapStyle wrap_style) : Containe
 	m_updated_layout_at = {};
 	m_direction = direction;
 	m_wrap = wrap;
+	m_scrollable_x = false;
+	m_scrollable_y = false;
 	m_wrap_style = wrap_style;
+	m_scroll = {};
 	SetClassId("Box");
 }
 
@@ -816,7 +852,7 @@ class yuika::BoxFriend
 		break;
 		}
 
-		return {*child_entry.widget, {}, child_size, next_offset};
+		return {*child_entry.widget, fwend.m_scroll, child_size, next_offset};
 	}
 };
 
@@ -838,6 +874,9 @@ void yuika::Box::OnDraw(DrawApi& api, Rect available_rect)
 	assert(available_rect.size.y >= api.MinimumSize(*this).y - api.Margin(*this).y);
 
 	api.SetHitRectangle(available_rect);
+
+	if (m_scrollable_x == true || m_scrollable_y == true)
+		api.DrawRectangle(available_rect, DrawApi::SCROLL_AREA_BACKGROUND);
 
 	// Do layout calculations,
 	// OnDraw() always get called before any GetChildInLayout(),
@@ -991,6 +1030,49 @@ yuika::VBox::VBox(bool wrap, WrapStyle wrap_style) : Box(Direction::Vertical, wr
 }
 
 
+void yuika::Box::SetScroll(bool x, bool y)
+{
+	m_scrollable_x = x;
+	m_scrollable_y = y;
+}
+
+bool yuika::Box::GetScrollX() const
+{
+	return m_scrollable_x;
+}
+
+bool yuika::Box::GetScrollY() const
+{
+	return m_scrollable_y;
+}
+
+yuika::EventPropagation yuika::Box::OnMouse(MouseGesture gesture, Vector, uint32_t&, const Widget&)
+{
+	switch (gesture)
+	{
+	case MouseGesture::ScrollUp:
+		if (m_scrollable_y == true)
+		{
+			m_scroll.y += 48; // TODO, ask the OS (good luck with Linux)
+			SetValidation(Widget::Validation::Draw, false);
+			return EventPropagation::StopIt; // TODO, check how web browsers resolve scrollables inside scrollables
+		}
+		break;
+	case MouseGesture::ScrollDown:
+		if (m_scrollable_y == true)
+		{
+			m_scroll.y -= 48;
+			SetValidation(Widget::Validation::Draw, false);
+			return EventPropagation::StopIt;
+		}
+		break;
+	default: break;
+	}
+
+	return EventPropagation::KeepPassingIt;
+}
+
+
 // ############################
 
 
@@ -1054,7 +1136,7 @@ void yuika::Button::OnDraw(DrawApi& api, Rect available_rect)
 	assert(available_rect.size.y >= api.MinimumSize(*this).y - api.Margin(*this).y);
 
 	api.SetHitRectangle(available_rect);
-	api.DrawRectangle(available_rect, DrawApi::BACKGROUND);
+	api.DrawRectangle(available_rect, DrawApi::BUTTON_BACKGROUND);
 
 	switch (m_state)
 	{
@@ -1085,7 +1167,7 @@ yuika::EventPropagation yuika::Button::OnMouse(MouseGesture gesture, Vector, uin
 	case yuika::MouseGesture::Release: m_pressed = false; break;
 
 	case yuika::MouseGesture::Enters:
-		if (&target == this) // TODO, ugly, think it better
+		if (&target == this)
 			m_inside = true;
 		break;
 	case yuika::MouseGesture::Leaves:

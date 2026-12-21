@@ -113,7 +113,7 @@ void yuika::NewDrawBorder(Rect rect, DrawApi::BorderStyle style, DrawApi::Colour
 		break;
 	case DrawApi::BorderStyle::ThickOutset:
 		draw_rb(rect, DrawApi::BEVEL_SHADOW);
-		draw_lt({rect.pos, rect.size - 1}, DrawApi::BACKGROUND);
+		draw_lt({rect.pos, rect.size - 1}, DrawApi::BUTTON_BACKGROUND);
 		draw_lt({rect.pos + 1, rect.size - 3}, DrawApi::BEVEL_LIGHT);
 		draw_rb({rect.pos + 1, rect.size - 2}, DrawApi::BEVEL_MID);
 		break;

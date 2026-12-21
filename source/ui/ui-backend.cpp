@@ -461,6 +461,10 @@ void UiBackend::OnFdEvent()
 			{
 				if (event.xbutton.button == Button1)
 					m_yui.MousePress({static_cast<int>(m_cursor.x), static_cast<int>(m_cursor.y)});
+				else if (event.xbutton.button == Button4)
+					m_yui.MouseScroll({static_cast<int>(m_cursor.x), static_cast<int>(m_cursor.y)}, {0, 1});
+				else if (event.xbutton.button == Button5)
+					m_yui.MouseScroll({static_cast<int>(m_cursor.x), static_cast<int>(m_cursor.y)}, {0, -1});
 			}
 			else if (event.type == ButtonRelease)
 			{
