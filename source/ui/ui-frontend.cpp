@@ -117,22 +117,41 @@ class TileFrame : public yui::Frame // Just decoration
 		SetClassId("TileFrame");
 	}
 
-	void OnLayout(yui::LayoutApi& api) override
+	yui::Vector OnLayout(yui::LayoutApi& api, Metric m, yui::Vector available_size) const override
 	{
-		m_minimum_size = api.Margin(*this) + PADDING;
-		if (m_content != nullptr)
-			m_minimum_size += m_content->GetMinimumSize();
+		yui::Vector ret;
+
+		switch (m)
+		{
+		case Metric::MinimumSize:
+		{
+			ret = api.Margin(*this) + PADDING;
+			if (m_content != nullptr)
+				ret += api.MinimumSize(*m_content);
+			break;
+		}
+		case Metric::SizeOn:
+		{
+			ret = api.MinimumSize(*this);
+			ret.x = (GetStretchX() == true && available_size.x > ret.x) ? available_size.x : ret.x;
+			ret.y = (GetStretchY() == true && available_size.y > ret.y) ? available_size.y : ret.y;
+			break;
+		}
+		}
+
+		return ret;
 	}
 
-	yui::Widget::ChildInLayout GetChildInLayout(yui::LayoutApi&, size_t, yui::Vector size, yui::Vector) const override
+	yui::Widget::ChildInLayout GetChildInLayout(yui::LayoutApi& api, size_t, yui::Vector size,
+	                                            yui::Vector) const override
 	{
-		return {*m_content, {PADDING / 2, PADDING / 2}, m_content->GetSizeOn(size - PADDING), {}};
+		return {*m_content, {PADDING / 2, PADDING / 2}, api.SizeOn(*m_content, size - PADDING), {}};
 	}
 
 	void OnDraw(yui::DrawApi& api, yui::Rect available_rect) override
 	{
-		assert(available_rect.size.x >= m_minimum_size.x - api.Margin(*this).x);
-		assert(available_rect.size.y >= m_minimum_size.y - api.Margin(*this).y);
+		assert(available_rect.size.x >= api.MinimumSize(*this).x - api.Margin(*this).x);
+		assert(available_rect.size.y >= api.MinimumSize(*this).y - api.Margin(*this).y);
 
 		api.SetHitRectangle(available_rect);
 		api.DrawRectangle(available_rect, yui::DrawApi::BACKGROUND);
@@ -156,9 +175,27 @@ class ScrollableArea : public yui::Frame
 		SetStretch(true, true);
 	}
 
-	void OnLayout(yui::LayoutApi& api) override
+	yui::Vector OnLayout(yui::LayoutApi& api, Metric m, yui::Vector available_size) const override
 	{
-		m_minimum_size = api.Margin(*this) + PADDING; // Ignoring child size on purpose
+		yui::Vector ret;
+
+		switch (m)
+		{
+		case Metric::MinimumSize:
+		{
+			ret = api.Margin(*this) + PADDING; // Ignoring child size on purpose
+			break;
+		}
+		case Metric::SizeOn:
+		{
+			ret = api.MinimumSize(*this);
+			ret.x = (GetStretchX() == true && available_size.x > ret.x) ? available_size.x : ret.x;
+			ret.y = (GetStretchY() == true && available_size.y > ret.y) ? available_size.y : ret.y;
+			break;
+		}
+		}
+
+		return ret;
 	}
 
 	yui::Widget::ChildInLayout GetChildInLayout(yui::LayoutApi&, size_t, yui::Vector size, yui::Vector) const override
@@ -168,12 +205,12 @@ class ScrollableArea : public yui::Frame
 
 	void OnDraw(yui::DrawApi& api, yui::Rect available_rect) override
 	{
-		assert(available_rect.size.x >= m_minimum_size.x - api.Margin(*this).x);
-		assert(available_rect.size.y >= m_minimum_size.y - api.Margin(*this).y);
+		assert(available_rect.size.x >= api.MinimumSize(*this).x - api.Margin(*this).x);
+		assert(available_rect.size.y >= api.MinimumSize(*this).y - api.Margin(*this).y);
 
 		api.SetHitRectangle(available_rect);
 
-#if 1
+#ifndef NDEBUG
 		api.DrawBorder(available_rect, yui::DrawApi::BorderStyle::Solid, yui::DrawApi::RED);
 		api.DrawCheckerBoardRectangle({available_rect.pos + PADDING / 2, available_rect.size - PADDING},
 		                              yui::DrawApi::RED);
@@ -182,51 +219,20 @@ class ScrollableArea : public yui::Frame
 };
 
 
-class ScrollBar : public yui::Widget
+class ScrollBar : public yui::VBox
 {
-  protected:
-	yui::VBox m_box; // A component because I don't want to expose Box's AddChild(),
-	                 // also the reason of inherit from Widget
-
   public:
 	ScrollBar()
 	{
 		SetClassId("ScrollBar");
-		m_box.SetStretch(false, true);
+		SetStretch(false, true);
 
-		m_box.AddNewChild<yui::ButtonWithText>("<");
-		auto& centre = m_box.AddNewChild<yui::Button>();
-		m_box.AddNewChild<yui::ButtonWithText>(">");
+		AddNewChild<yui::ButtonWithText>("<");
+		auto& centre = AddNewChild<yui::Button>();
+		AddNewChild<yui::ButtonWithText>(">");
 
 		centre.SetStretch(true, true);
 	}
-
-	// clang-format off
-	size_t GetChildrenNo() const override      { return m_box.GetChildrenNo(); }
-	Widget& GetChild(size_t no) const override { return m_box.GetChild(no); }
-
-	ChildInLayout GetChildInLayout(yui::LayoutApi& api, size_t no, yui::Vector available_size,
-	                               yui::Vector position) const override
-	{
-		return m_box.GetChildInLayout(api, no, available_size, position);
-	}
-
-	yui::Vector GetMinimumSize() const override                      { return m_box.GetMinimumSize(); }
-	yui::Vector GetSizeOn(yui::Vector available_size) const override { return m_box.GetSizeOn(available_size); }
-
-	void OnLayout(yui::LayoutApi& api) override                       { return m_box.OnLayout(api); }
-	void OnDraw(yui::DrawApi& api, yui::Rect available_rect) override { return m_box.OnDraw(api, available_rect); }
-
-	yui::EventPropagation OnMouse(yui::MouseGesture gesture, yui::Vector cursor_pos, uint32_t& cookie,
-	                              const yui::Widget& target) override
-	{
-		return m_box.OnMouse(gesture, cursor_pos, cookie, target);
-	}
-
-	Widget& SetStretch(bool x, bool y) override { return m_box.SetStretch(x, y); }
-	bool GetStretchX() const override           { return m_box.GetStretchX(); }
-	bool GetStretchY() const override           { return m_box.GetStretchY(); }
-	// clang-format on
 };
 
 
@@ -247,28 +253,29 @@ void UiFrontend::CreateUi(yui::Frame& root)
 	main_container.SetStretch(true, true);
 
 #if 1
-	if (true)
-	{
-		// Just another toolbar for debugging purposes
-		auto& dev_toolbar = main_container.AddNewChild<yui::HBox>(true); // Wrap to test clipping
-		dev_toolbar.SetStretch(true, false);
-		dev_toolbar.AddNewChild<yui::ButtonWithText>("File");
-		dev_toolbar.AddNewChild<yui::ButtonWithText>("Edit");
-		dev_toolbar.AddNewChild<yui::ButtonWithText>("View");
-		dev_toolbar.AddNewChild<yui::ButtonWithText>("Format");
-		dev_toolbar.AddNewChild<yui::ButtonWithText>("Tools");
-		dev_toolbar.AddNewChild<yui::ButtonWithText>("Table");
-		dev_toolbar.AddNewChild<yui::ButtonWithText>("Window");
-		dev_toolbar.AddNewChild<yui::ButtonWithText>("Help");
-		dev_toolbar.AddNewChild<yui::Button>().SetStretch(true, true);
-		dev_toolbar.AddNewChild<yui::ButtonWithText>("?");
-	}
+#ifndef NDEBUG
+	// Just another toolbar for debugging purposes
+	auto& dev_toolbar = main_container.AddNewChild<yui::HBox>(true); // Wrap to test clipping
+	dev_toolbar.SetStretch(true, false);
+	dev_toolbar.AddNewChild<yui::ButtonWithText>("File");
+	dev_toolbar.AddNewChild<yui::ButtonWithText>("Edit");
+	dev_toolbar.AddNewChild<yui::ButtonWithText>("View");
+	dev_toolbar.AddNewChild<yui::ButtonWithText>("Format");
+	dev_toolbar.AddNewChild<yui::ButtonWithText>("Tools");
+	dev_toolbar.AddNewChild<yui::ButtonWithText>("Table");
+	dev_toolbar.AddNewChild<yui::ButtonWithText>("Window");
+	dev_toolbar.AddNewChild<yui::ButtonWithText>("Help");
+	dev_toolbar.AddNewChild<yui::Button>().SetStretch(true, true);
+	dev_toolbar.AddNewChild<yui::ButtonWithText>("?");
+#endif
 
 	auto& scrollable_hbox = main_container.AddNewChild<yui::HBox>();
 	scrollable_hbox.SetStretch(true, true);
 
+#ifndef NDEBUG
 	scrollable_hbox.AddNewChild<ScrollBar>(); // To the left, for debugging purposes, it
 	                                          // should expose ScrollableArea's corner cases
+#endif
 
 	auto& scrollable_area = scrollable_hbox.AddNewChild<ScrollableArea>();
 	{
@@ -289,10 +296,9 @@ void UiFrontend::CreateUi(yui::Frame& root)
 
 	// I cannot think on a purpose for a status bar, so far it only
 	// helps on debuging the layout
-	if (true)
-	{
-		main_container.AddNewChild<yui::ButtonWithText>("[status bar]").SetStretch(true, false);
-	}
+#ifndef NDEBUG
+	main_container.AddNewChild<yui::ButtonWithText>("[status bar]").SetStretch(true, false);
+#endif
 #else
 	main_container.AddNewChild<yui::Text>("Simple test");
 	main_container.AddNewChild<yui::ButtonWithText>("Hello 1");

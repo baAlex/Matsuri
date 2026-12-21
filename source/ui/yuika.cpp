@@ -95,9 +95,6 @@ class yuika::ScreenFriend
 
 		Vector Margin(const Widget& widget) override
 		{
-			/*if (widget.GetId() == "RackText")
-			    return {8, 18 + 8};*/
-
 			// TODO, use a hashmap, using GetId() as key first, then GetClassId()
 			if (widget.GetClassId() == "Text")
 				return {18, 18};
@@ -109,6 +106,17 @@ class yuika::ScreenFriend
 				return {8, 8};
 
 			return {};
+		}
+
+		Vector MinimumSize(const Widget& widget) override
+		{
+			// Different to SizeOn(), minimum size is expensive to calculate, that's why is cached
+			return widget._m_super_secret_minimum_size;
+		}
+
+		Vector SizeOn(const Widget& widget, Vector available_size) override
+		{
+			return widget.OnLayout(*this, Widget::Metric::SizeOn, available_size);
 		}
 	};
 
@@ -173,7 +181,7 @@ class yuika::ScreenFriend
 				const Vector child_margin = api.Margin(child);
 				Vector child_size_draw = child_size;
 				{
-					const Vector min_size = child.GetMinimumSize();
+					const Vector min_size = api.MinimumSize(child);
 					child_size_draw.x = std::max(child_size_draw.x, min_size.x);
 					child_size_draw.y = std::max(child_size_draw.y, min_size.y);
 				}
@@ -353,13 +361,14 @@ yuika::Rect yuika::Screen::Draw(Vector size, uint32_t* out)
 
 		// Call OnLayout(), in reverse starting from deepest childs, leafs.
 		// The idea is to widgets use this opportunity to update their size,
-		// and sizes depends on the size of their child, and the childs of
+		// and sizes depend on the size of their child, and the childs of
 		// these childs. The idea of doing it in reverse is to avoid recursion.
-		for (const MiniTreeEntry* m = m_mini_tree + m_mini_tree_len - 1; m >= m_mini_tree; m -= 1)
+		for (MiniTreeEntry* m = m_mini_tree + m_mini_tree_len - 1; m >= m_mini_tree; m -= 1)
 		{
 			if (m->widget->GetValidation(Widget::Validation::Layout) == false)
 			{
-				m->widget->OnLayout(draw_api);
+				m->widget->_m_super_secret_minimum_size =
+				    m->widget->OnLayout(draw_api, Widget::Metric::MinimumSize, {});
 				m->widget->SetValidation(Widget::Validation::Layout, true);
 			}
 		}
@@ -540,12 +549,8 @@ yuika::Widget::Widget()
 	m_stretch_y = false; // (a C++ quirk)
 	m_draw_valid = false;
 	m_layout_valid = false;
+	_m_super_secret_minimum_size = {};
 	m_cookie = 0;
-}
-
-yuika::Vector yuika::Widget::GetMinimumSize() const
-{
-	return m_minimum_size;
 }
 
 yuika::Widget& yuika::Widget::SetId(const std::string& id)
@@ -618,18 +623,10 @@ bool yuika::Widget::GetStretchY() const
 	return m_stretch_y;
 }
 
-yuika::Vector yuika::Widget::GetSizeOn(Vector available_size) const
-{
-	Vector size = m_minimum_size;
-	size.x = (GetStretchX() == true && available_size.x > size.x) ? available_size.x : size.x;
-	size.y = (GetStretchY() == true && available_size.y > size.y) ? available_size.y : size.y;
-	return size;
-}
-
 void yuika::Widget::OnDraw(DrawApi& api, Rect available_rect)
 {
 	// There are less surprises by setting a hit rect by default
-	api.SetHitRectangle({available_rect.pos, GetSizeOn(available_rect.size)});
+	api.SetHitRectangle({available_rect.pos, api.SizeOn(*this, available_rect.size)});
 }
 
 yuika::EventPropagation yuika::Widget::OnMouse(MouseGesture, Vector, uint32_t&, const Widget&)
@@ -637,9 +634,27 @@ yuika::EventPropagation yuika::Widget::OnMouse(MouseGesture, Vector, uint32_t&, 
 	return EventPropagation::KeepPassingIt;
 }
 
-void yuika::Widget::OnLayout(LayoutApi& api)
+yuika::Vector yuika::Widget::OnLayout(LayoutApi& api, Metric m, Vector available_size) const
 {
-	m_minimum_size = api.Margin(*this);
+	Vector ret;
+
+	switch (m)
+	{
+	case Metric::MinimumSize:
+	{
+		ret = api.Margin(*this);
+		break;
+	}
+	case Metric::SizeOn:
+	{
+		ret = api.MinimumSize(*this);
+		ret.x = (GetStretchX() == true && available_size.x > ret.x) ? available_size.x : ret.x;
+		ret.y = (GetStretchY() == true && available_size.y > ret.y) ? available_size.y : ret.y;
+		break;
+	}
+	}
+
+	return ret;
 }
 
 size_t yuika::Widget::GetChildrenNo() const
@@ -683,10 +698,10 @@ yuika::Widget& yuika::Frame::SetChild(std::unique_ptr<Widget> widget)
 	return *m_content;
 }
 
-yuika::Widget::ChildInLayout yuika::Frame::GetChildInLayout(LayoutApi&, size_t, Vector available_size, Vector) const
+yuika::Widget::ChildInLayout yuika::Frame::GetChildInLayout(LayoutApi& api, size_t, Vector available_size, Vector) const
 {
 	EXCEPT(m_content == nullptr, 1); // TODO
-	return {*m_content, {}, m_content->GetSizeOn(available_size), {}};
+	return {*m_content, {}, api.SizeOn(*m_content, available_size), {}};
 }
 
 yuika::Widget& yuika::Frame::GetChild(size_t) const
@@ -695,11 +710,23 @@ yuika::Widget& yuika::Frame::GetChild(size_t) const
 	return *m_content;
 }
 
-void yuika::Frame::OnLayout(LayoutApi& api)
+yuika::Vector yuika::Frame::OnLayout(LayoutApi& api, Metric m, Vector available_size) const
 {
-	m_minimum_size = api.Margin(*this);
-	if (m_content != nullptr)
-		m_minimum_size += m_content->GetMinimumSize();
+	Vector ret;
+
+	switch (m)
+	{
+	case Metric::MinimumSize:
+	{
+		ret = api.Margin(*this);
+		if (m_content != nullptr)
+			ret += api.MinimumSize(*m_content);
+		break;
+	}
+	case Metric::SizeOn: return Widget::OnLayout(api, m, available_size);
+	}
+
+	return ret;
 }
 
 
@@ -734,7 +761,7 @@ class yuika::BoxFriend
 {
   public:
 	template <typename T>
-	static Widget::ChildInLayout GetChildInLayout(T& fwend, LayoutApi&, size_t no, Vector available_size,
+	static Widget::ChildInLayout GetChildInLayout(T& fwend, LayoutApi& api, size_t no, Vector available_size,
 	                                              Vector position)
 	{
 		EXCEPT(no >= fwend.m_children.size(), 1); // TODO
@@ -749,21 +776,21 @@ class yuika::BoxFriend
 		{
 			if (child_entry.widget->GetStretchX() == true)
 			{
-				available_size.x = child_entry.widget->GetMinimumSize().x + row_start_entry.stretch;
+				available_size.x = api.MinimumSize(*child_entry.widget).x + row_start_entry.stretch;
 				if (static_cast<int>(child_entry.position) < row_start_entry.stretch_remainder)
 					available_size.x += 1;
 			}
 
-			child_size = child_entry.widget->GetSizeOn(available_size);
+			child_size = api.SizeOn(*child_entry.widget, available_size);
 			next_offset = {child_size.x, 0};
 
 			if (fwend.m_wrap == true && no + 1 < fwend.m_children.size() &&
 			    fwend.m_children.at(no + 1).row != child_entry.row)
 			{
 				next_offset.x -= position.x + next_offset.x;
-				next_offset.y = fwend.m_minimum_size.y; // Works, as minimum size is calculated without wrap
-				                                        // consideration (viewing box as a single row).
-				                                        // Tho, with this, all rows will have the same height.
+				next_offset.y = api.MinimumSize(fwend).y; // Works, as minimum size is calculated without wrap
+				                                          // consideration (viewing box as a single row).
+				                                          // Tho, with this, all rows will have the same height.
 			}
 		}
 		break;
@@ -771,19 +798,19 @@ class yuika::BoxFriend
 		{
 			if (child_entry.widget->GetStretchY() == true)
 			{
-				available_size.y = child_entry.widget->GetMinimumSize().y + row_start_entry.stretch;
+				available_size.y = api.MinimumSize(*child_entry.widget).y + row_start_entry.stretch;
 				if (static_cast<int>(child_entry.position) < row_start_entry.stretch_remainder)
 					available_size.y += 1;
 			}
 
-			child_size = child_entry.widget->GetSizeOn(available_size);
+			child_size = api.SizeOn(*child_entry.widget, available_size);
 			next_offset = {0, child_size.y};
 
 			if (fwend.m_wrap == true && no + 1 < fwend.m_children.size() &&
 			    fwend.m_children.at(no + 1).row != child_entry.row)
 			{
 				next_offset.y -= position.y + next_offset.y;
-				next_offset.x = fwend.m_minimum_size.x;
+				next_offset.x = api.MinimumSize(fwend).x;
 			}
 		}
 		break;
@@ -807,8 +834,8 @@ yuika::Widget& yuika::Box::GetChild(size_t no) const
 
 void yuika::Box::OnDraw(DrawApi& api, Rect available_rect)
 {
-	assert(available_rect.size.x >= m_minimum_size.x - api.Margin(*this).x);
-	assert(available_rect.size.y >= m_minimum_size.y - api.Margin(*this).y);
+	assert(available_rect.size.x >= api.MinimumSize(*this).x - api.Margin(*this).x);
+	assert(available_rect.size.y >= api.MinimumSize(*this).y - api.Margin(*this).y);
 
 	api.SetHitRectangle(available_rect);
 
@@ -845,11 +872,11 @@ void yuika::Box::OnDraw(DrawApi& api, Rect available_rect)
 			switch (m_direction)
 			{
 			case Direction::Horizontal:
-				child_min_width = child_entry.widget->GetMinimumSize().x;
+				child_min_width = api.MinimumSize(*child_entry.widget).x;
 				child_stretches = child_entry.widget->GetStretchX();
 				break;
 			case Direction::Vertical:
-				child_min_width = child_entry.widget->GetMinimumSize().y;
+				child_min_width = api.MinimumSize(*child_entry.widget).y;
 				child_stretches = child_entry.widget->GetStretchY();
 				break;
 			}
@@ -909,35 +936,48 @@ void yuika::Box::OnDraw(DrawApi& api, Rect available_rect)
 	}
 }
 
-void yuika::Box::OnLayout(LayoutApi& api)
+yuika::Vector yuika::Box::OnLayout(LayoutApi& api, Metric m, Vector available_size) const
 {
-	m_minimum_size = api.Margin(*this);
+	Vector ret;
 
-	for (auto& child_entry : m_children)
+	switch (m)
 	{
-		const Vector child_minimum_size = child_entry.widget->GetMinimumSize();
+	case Metric::MinimumSize:
+	{
+		ret = api.Margin(*this);
 
-		switch (m_direction)
+		for (auto& child_entry : m_children)
 		{
-		case Direction::Horizontal:
-			m_minimum_size.x += child_minimum_size.x;
-			m_minimum_size.y = std::max(child_minimum_size.y, m_minimum_size.y);
-			break;
-		case Direction::Vertical:
-			m_minimum_size.x = std::max(child_minimum_size.x, m_minimum_size.x);
-			m_minimum_size.y += child_minimum_size.y;
-			break;
+			const Vector child_minimum_size = api.MinimumSize(*child_entry.widget);
+
+			switch (m_direction)
+			{
+			case Direction::Horizontal:
+				ret.x += child_minimum_size.x;
+				ret.y = std::max(child_minimum_size.y, ret.y);
+				break;
+			case Direction::Vertical:
+				ret.x = std::max(child_minimum_size.x, ret.x);
+				ret.y += child_minimum_size.y;
+				break;
+			}
 		}
+
+		if (m_wrap == true && m_children.size() > 0) // Take size of first child only
+		{
+			switch (m_direction)
+			{
+			case Direction::Horizontal: ret.x = api.MinimumSize(*m_children[0].widget).x; break;
+			case Direction::Vertical: ret.y = api.MinimumSize(*m_children[0].widget).y; break;
+			}
+		}
+
+		break;
+	}
+	case Metric::SizeOn: return Widget::OnLayout(api, m, available_size);
 	}
 
-	if (m_wrap == true && m_children.size() > 0) // Take size of first child only
-	{
-		switch (m_direction)
-		{
-		case Direction::Horizontal: m_minimum_size.x = m_children[0].widget->GetMinimumSize().x; break;
-		case Direction::Vertical: m_minimum_size.y = m_children[0].widget->GetMinimumSize().y; break;
-		}
-	}
+	return ret;
 }
 
 yuika::HBox::HBox(bool wrap, WrapStyle wrap_style) : Box(Direction::Horizontal, wrap, wrap_style)
@@ -962,8 +1002,8 @@ yuika::Text::Text(std::string text) : Widget()
 
 void yuika::Text::OnDraw(DrawApi& api, Rect available_rect)
 {
-	assert(available_rect.size.x >= m_minimum_size.x - api.Margin(*this).x);
-	assert(available_rect.size.y >= m_minimum_size.y - api.Margin(*this).y);
+	assert(available_rect.size.x >= api.MinimumSize(*this).x - api.Margin(*this).x);
+	assert(available_rect.size.y >= api.MinimumSize(*this).y - api.Margin(*this).y);
 
 	api.SetHitRectangle({available_rect.pos, api.TextSize(m_text.c_str())});
 
@@ -977,9 +1017,21 @@ void yuika::Text::OnDraw(DrawApi& api, Rect available_rect)
 	api.DrawText(available_rect.pos, DrawApi::BLACK, m_text.c_str());
 }
 
-void yuika::Text::OnLayout(LayoutApi& api)
+yuika::Vector yuika::Text::OnLayout(LayoutApi& api, Metric m, Vector available_size) const
 {
-	m_minimum_size = api.TextSize(m_text.c_str()) + api.Margin(*this);
+	Vector ret;
+
+	switch (m)
+	{
+	case Metric::MinimumSize:
+	{
+		ret = api.TextSize(m_text.c_str()) + api.Margin(*this);
+		break;
+	}
+	case Metric::SizeOn: return Widget::OnLayout(api, m, available_size);
+	}
+
+	return ret;
 }
 
 
@@ -998,8 +1050,8 @@ yuika::Button::Button(Style style, EventPropagation default_propagation) : Frame
 
 void yuika::Button::OnDraw(DrawApi& api, Rect available_rect)
 {
-	assert(available_rect.size.x >= m_minimum_size.x - api.Margin(*this).x);
-	assert(available_rect.size.y >= m_minimum_size.y - api.Margin(*this).y);
+	assert(available_rect.size.x >= api.MinimumSize(*this).x - api.Margin(*this).x);
+	assert(available_rect.size.y >= api.MinimumSize(*this).y - api.Margin(*this).y);
 
 	api.SetHitRectangle(available_rect);
 	api.DrawRectangle(available_rect, DrawApi::BACKGROUND);
@@ -1066,14 +1118,15 @@ yuika::EventPropagation yuika::Button::OnMouse(MouseGesture gesture, Vector, uin
 	return m_default_propagation;
 }
 
-yuika::Widget::ChildInLayout yuika::Button::GetChildInLayout(LayoutApi&, size_t, Vector available_size, Vector) const
+yuika::Widget::ChildInLayout yuika::Button::GetChildInLayout(LayoutApi& api, size_t, Vector available_size,
+                                                             Vector) const
 {
 	EXCEPT(m_content == nullptr, 1); // TODO
 
 	if (m_state == State::Pressed)
-		return {*m_content, {1, 1}, m_content->GetSizeOn(available_size - 2), {}};
+		return {*m_content, {1, 1}, api.SizeOn(*m_content, available_size - 2), {}};
 
-	return {*m_content, {}, m_content->GetSizeOn(available_size), {}};
+	return {*m_content, {}, api.SizeOn(*m_content, available_size), {}};
 }
 
 

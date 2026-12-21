@@ -114,6 +114,8 @@ class LayoutApi
   public:
 	virtual Vector TextSize(const char* text) = 0; // Vertical is x-size only, forget about ascenders and descenders
 	virtual Vector Margin(const Widget&) = 0;
+	virtual Vector MinimumSize(const Widget&) = 0;
+	virtual Vector SizeOn(const Widget&, Vector available_size) = 0;
 };
 
 class DrawApi : public LayoutApi
@@ -201,23 +203,16 @@ class Widget
 	GetChildInLayout(LayoutApi& api, size_t no, Vector available_size,
 	                 Vector position) const; // Throws if there is no child, 'position' is relative from parent
 
-	virtual Vector GetMinimumSize() const; // Includes margin
-	virtual Vector
-	GetSizeOn(Vector available_size) const; // Size the widget will take given the available size, includes margin.
-	                                        // Size to take depends entirely on widget choice, so this metric
-	                                        // shouldn't be something to be predicted from outside.
-
 	// On- prefixed methods are called from screen, from specific points of execution,
 	// widgets themselves shouldn't call these
+	enum class Metric
+	{
+		MinimumSize,
+		SizeOn
+	};
 
-	virtual void OnLayout(LayoutApi& api); // Place to update 'm_minimum_size', to ask children their sizes,
-	                                       // to calculate all metrics needed later for drawing. OnDraw() can
-	                                       // also be used for this, but it gets called more frequently (per
-	                                       // frame potentially), while OnLayout() only happens on demand
-	                                       // (using SetValidation()), so it's suitable for expensive calculations.
-
+	virtual Vector OnLayout(LayoutApi& api, Metric, Vector) const;
 	virtual void OnDraw(DrawApi& api, Rect available_rect);
-
 	virtual EventPropagation OnMouse(MouseGesture gesture, Vector cursor_pos, uint32_t& cookie, const Widget& target);
 
 	virtual Widget& SetStretch(bool x, bool y);
@@ -233,10 +228,12 @@ class Widget
 	Widget& SetValidation(Validation, bool value);
 	bool GetValidation(Validation) const;
 
+	// TODO
+	Vector _m_super_secret_minimum_size; // Don't touch it >:(
+
   protected:
-	Vector m_minimum_size; // Most widgets should follow/implement this,
-	bool m_stretch_x : 1;  // this,
-	bool m_stretch_y : 1;  // and this
+	bool m_stretch_x : 1; // Widgets can touch these ones
+	bool m_stretch_y : 1;
 
   private:
 	bool m_draw_valid : 1;
@@ -270,7 +267,7 @@ class Frame : public Widget // Widget with one children
 
 	Widget& GetChild(size_t no) const override;
 	ChildInLayout GetChildInLayout(LayoutApi& api, size_t no, Vector available_size, Vector position) const override;
-	void OnLayout(LayoutApi& api) override;
+	Vector OnLayout(LayoutApi& api, Metric, Vector) const override;
 
   protected:
 	std::unique_ptr<Widget> m_content;
@@ -318,7 +315,7 @@ class Box : public Container
 
 	Widget& GetChild(size_t no) const override;
 	ChildInLayout GetChildInLayout(LayoutApi& api, size_t no, Vector available_size, Vector position) const override;
-	void OnLayout(LayoutApi& api) override;
+	Vector OnLayout(LayoutApi& api, Metric, Vector) const override;
 	void OnDraw(DrawApi& api, Rect available_rect) override;
 
   protected:
@@ -362,7 +359,7 @@ class Text : public Widget
   public:
 	Text(std::string text);
 	void OnDraw(DrawApi& api, Rect available_rect) override;
-	void OnLayout(LayoutApi& api) override;
+	Vector OnLayout(LayoutApi& api, Metric, Vector) const override;
 
   private:
 	std::string m_text;
