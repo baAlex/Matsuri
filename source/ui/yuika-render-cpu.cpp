@@ -107,15 +107,21 @@ void yuika::NewDrawBorder(Rect rect, DrawApi::BorderStyle style, DrawApi::Colour
 		draw_rb(rect, DrawApi::BEVEL_MID);
 		break;
 	case DrawApi::BorderStyle::Outset:
-		draw_rb(rect, DrawApi::BEVEL_SHADOW);
-		draw_lt({rect.pos, rect.size - 1}, DrawApi::BEVEL_LIGHT);
-		draw_rb({rect.pos + 1, rect.size - 2}, DrawApi::BEVEL_MID);
+		if (rect.size.x > 4 && rect.size.y > 4) // To avoid those subtractions yield a wrong size,
+		{                                       // it also looks ugly at such tiny size
+			draw_rb(rect, DrawApi::BEVEL_SHADOW);
+			draw_lt({rect.pos, rect.size - 1}, DrawApi::BEVEL_LIGHT);
+			draw_rb({rect.pos + 1, rect.size - 2}, DrawApi::BEVEL_MID);
+		}
 		break;
 	case DrawApi::BorderStyle::ThickOutset:
-		draw_rb(rect, DrawApi::BEVEL_SHADOW);
-		draw_lt({rect.pos, rect.size - 1}, DrawApi::BUTTON_BACKGROUND);
-		draw_lt({rect.pos + 1, rect.size - 3}, DrawApi::BEVEL_LIGHT);
-		draw_rb({rect.pos + 1, rect.size - 2}, DrawApi::BEVEL_MID);
+		if (rect.size.x > 4 && rect.size.y > 4)
+		{
+			draw_rb(rect, DrawApi::BEVEL_SHADOW);
+			draw_lt({rect.pos, rect.size - 1}, DrawApi::BUTTON_BACKGROUND);
+			draw_lt({rect.pos + 1, rect.size - 3}, DrawApi::BEVEL_LIGHT);
+			draw_rb({rect.pos + 1, rect.size - 2}, DrawApi::BEVEL_MID);
+		}
 		break;
 	case DrawApi::BorderStyle::Solid:
 		draw_rb(rect, colour);

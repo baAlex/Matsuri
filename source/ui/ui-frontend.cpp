@@ -119,27 +119,11 @@ class TileFrame : public yui::Frame // Just decoration
 
 	yui::Vector OnLayout(yui::LayoutApi& api, Metric m, yui::Vector available_size) const override
 	{
-		yui::Vector ret;
-
 		switch (m)
 		{
-		case Metric::MinimumSize:
-		{
-			ret = api.Margin(*this) + PADDING;
-			if (m_content != nullptr)
-				ret += api.MinimumSize(*m_content);
-			break;
+		case Metric::MinimumSize: return (m_content != nullptr) ? api.MinimumSize(*m_content) + PADDING : yui::Vector{};
+		case Metric::SizeOn: return Frame::OnLayout(api, m, available_size);
 		}
-		case Metric::SizeOn:
-		{
-			ret = api.MinimumSize(*this);
-			ret.x = (GetStretchX() == true && available_size.x > ret.x) ? available_size.x : ret.x;
-			ret.y = (GetStretchY() == true && available_size.y > ret.y) ? available_size.y : ret.y;
-			break;
-		}
-		}
-
-		return ret;
 	}
 
 	yui::Widget::ChildInLayout GetChildInLayout(yui::LayoutApi& api, size_t, yui::Vector size,
@@ -164,7 +148,7 @@ class TileFrame : public yui::Frame // Just decoration
 };
 
 
-class ScrollFrame : public yui::Frame // Just decoration, a border
+class ScrollFrame : public yui::Frame // Just changes the size behaviour and adds a border
 {
   public:
 	static constexpr int PADDING = 2;
@@ -179,7 +163,7 @@ class ScrollFrame : public yui::Frame // Just decoration, a border
 	{
 		switch (m)
 		{
-		case Metric::MinimumSize: return yui::Frame::OnLayout(api, m, available_size) + yui::Vector{PADDING, PADDING};
+		case Metric::MinimumSize: return yui::Vector{PADDING, PADDING}; // Ignore child size
 		case Metric::SizeOn: return yui::Frame::OnLayout(api, m, available_size);
 		}
 	}
@@ -258,9 +242,9 @@ void UiFrontend::CreateUi(yui::Frame& root)
 	                                          // should expose ScrollFrame's corner cases
 #endif
 
-	auto& scrollable_area = scrollable_hbox.AddNewChild<ScrollFrame>();
+	auto& scroll_frame = scrollable_hbox.AddNewChild<ScrollFrame>();
 	{
-		auto& voices = scrollable_area.SetNewChild<yui::HBox>(true, yui::HBox::WrapStyle::Justify);
+		auto& voices = scroll_frame.SetNewChild<yui::HBox>(true, yui::HBox::WrapStyle::Justify);
 		voices.SetStretch(true, true);
 		voices.SetScroll(false, true);
 

@@ -111,7 +111,7 @@ class yuika::ScreenFriend
 		Vector MinimumSize(const Widget& widget) override
 		{
 			// Different to SizeOn(), minimum size is expensive to calculate, that's why is cached
-			return widget._m_super_secret_minimum_size;
+			return widget._m_super_secret_minimum_size + Margin(widget);
 		}
 
 		Vector SizeOn(const Widget& widget, Vector available_size) override
@@ -669,15 +669,11 @@ yuika::EventPropagation yuika::Widget::OnMouse(MouseGesture, Vector, uint32_t&, 
 
 yuika::Vector yuika::Widget::OnLayout(LayoutApi& api, Metric m, Vector available_size) const
 {
-	Vector ret;
+	Vector ret = {};
 
 	switch (m)
 	{
-	case Metric::MinimumSize:
-	{
-		ret = api.Margin(*this);
-		break;
-	}
+	case Metric::MinimumSize: break;
 	case Metric::SizeOn:
 	{
 		ret = api.MinimumSize(*this);
@@ -745,21 +741,11 @@ yuika::Widget& yuika::Frame::GetChild(size_t) const
 
 yuika::Vector yuika::Frame::OnLayout(LayoutApi& api, Metric m, Vector available_size) const
 {
-	Vector ret;
-
 	switch (m)
 	{
-	case Metric::MinimumSize:
-	{
-		ret = api.Margin(*this);
-		if (m_content != nullptr)
-			ret += api.MinimumSize(*m_content);
-		break;
-	}
+	case Metric::MinimumSize: return (m_content != nullptr) ? api.MinimumSize(*m_content) : Vector{};
 	case Metric::SizeOn: return Widget::OnLayout(api, m, available_size);
 	}
-
-	return ret;
 }
 
 
@@ -820,6 +806,9 @@ class yuika::BoxFriend
 			child_size = api.SizeOn(*child_entry.widget, available_size);
 			next_offset = {child_size.x, 0};
 
+			if (fwend.m_children.size() > 1)
+				next_offset.x -= api.Margin(*child_entry.widget).x / 2; // Chop right margin
+
 			if (fwend.m_wrap == true && no + 1 < fwend.m_children.size() &&
 			    fwend.m_children.at(no + 1).row != child_entry.row)
 			{
@@ -827,6 +816,8 @@ class yuika::BoxFriend
 				next_offset.y = api.MinimumSize(fwend).y; // Works, as minimum size is calculated without wrap
 				                                          // consideration (viewing box as a single row).
 				                                          // Tho, with this, all rows will have the same height.
+
+				next_offset.y -= api.Margin(*child_entry.widget).y / 2; // Chop upper margin
 			}
 		}
 		break;
@@ -842,11 +833,16 @@ class yuika::BoxFriend
 			child_size = api.SizeOn(*child_entry.widget, available_size);
 			next_offset = {0, child_size.y};
 
+			if (fwend.m_children.size() > 1)
+				next_offset.y -= api.Margin(*child_entry.widget).y / 2; // Chop bottom margin
+
 			if (fwend.m_wrap == true && no + 1 < fwend.m_children.size() &&
 			    fwend.m_children.at(no + 1).row != child_entry.row)
 			{
 				next_offset.y -= position.y + next_offset.y;
 				next_offset.x = api.MinimumSize(fwend).x;
+
+				next_offset.x -= api.Margin(*child_entry.widget).x / 2; // Chop left margin
 			}
 		}
 		break;
@@ -903,6 +899,7 @@ void yuika::Box::OnDraw(DrawApi& api, Rect available_rect)
 		int row_min_width = 0;
 		int position = 0;
 
+		int child_margin = 0;
 		for (ChildEntry& child_entry : m_children)
 		{
 			int child_min_width;
@@ -913,10 +910,12 @@ void yuika::Box::OnDraw(DrawApi& api, Rect available_rect)
 			case Direction::Horizontal:
 				child_min_width = api.MinimumSize(*child_entry.widget).x;
 				child_stretches = child_entry.widget->GetStretchX();
+				child_margin = api.Margin(*child_entry.widget).x / 2;
 				break;
 			case Direction::Vertical:
 				child_min_width = api.MinimumSize(*child_entry.widget).y;
 				child_stretches = child_entry.widget->GetStretchY();
+				child_margin = api.Margin(*child_entry.widget).y / 2;
 				break;
 			}
 
@@ -925,9 +924,13 @@ void yuika::Box::OnDraw(DrawApi& api, Rect available_rect)
 			{
 				if (row_stretch_childs_no > 0)
 				{
-					row_start_entry->stretch = std::max(0, available_width - row_min_width) / row_stretch_childs_no;
+					// Add back last item's chopped margin, just because is the
+					// end of this row
+					const int m = (m_children.size() > 1) ? child_margin : 0;
+
+					row_start_entry->stretch = std::max(0, available_width - row_min_width - m) / row_stretch_childs_no;
 					row_start_entry->stretch_remainder =
-					    std::max(0, available_width - row_min_width) % row_stretch_childs_no;
+					    std::max(0, available_width - row_min_width - m) % row_stretch_childs_no;
 				}
 
 				row_no += 1;
@@ -938,6 +941,9 @@ void yuika::Box::OnDraw(DrawApi& api, Rect available_rect)
 				previous_row_start_entry = row_start_entry;
 				row_start_entry = &child_entry;
 			}
+
+			if (m_children.size() > 1)
+				child_min_width -= child_margin; // Chop right margin
 
 			// Generic row logic
 			row_stretch_childs_no += child_stretches;
@@ -953,8 +959,11 @@ void yuika::Box::OnDraw(DrawApi& api, Rect available_rect)
 		// One final touch on row logic
 		if (row_stretch_childs_no > 0)
 		{
-			row_start_entry->stretch = std::max(0, available_width - row_min_width) / row_stretch_childs_no;
-			row_start_entry->stretch_remainder = std::max(0, available_width - row_min_width) % row_stretch_childs_no;
+			const int m = (m_children.size() > 1) ? child_margin : 0;
+
+			row_start_entry->stretch = std::max(0, available_width - row_min_width - m) / row_stretch_childs_no;
+			row_start_entry->stretch_remainder =
+			    std::max(0, available_width - row_min_width - m) % row_stretch_childs_no;
 
 			if (m_wrap == true && m_wrap_style == WrapStyle::Justify)
 			{
@@ -977,14 +986,12 @@ void yuika::Box::OnDraw(DrawApi& api, Rect available_rect)
 
 yuika::Vector yuika::Box::OnLayout(LayoutApi& api, Metric m, Vector available_size) const
 {
-	Vector ret;
+	Vector ret = {};
 
 	switch (m)
 	{
 	case Metric::MinimumSize:
 	{
-		ret = api.Margin(*this);
-
 		for (auto& child_entry : m_children)
 		{
 			const Vector child_minimum_size = api.MinimumSize(*child_entry.widget);
@@ -1101,19 +1108,11 @@ void yuika::Text::OnDraw(DrawApi& api, Rect available_rect)
 
 yuika::Vector yuika::Text::OnLayout(LayoutApi& api, Metric m, Vector available_size) const
 {
-	Vector ret;
-
 	switch (m)
 	{
-	case Metric::MinimumSize:
-	{
-		ret = api.TextSize(m_text.c_str()) + api.Margin(*this);
-		break;
-	}
+	case Metric::MinimumSize: return api.TextSize(m_text.c_str());
 	case Metric::SizeOn: return Widget::OnLayout(api, m, available_size);
 	}
-
-	return ret;
 }
 
 
