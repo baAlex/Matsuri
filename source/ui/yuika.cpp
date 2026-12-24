@@ -104,6 +104,8 @@ class yuika::ScreenFriend
 				return {8, 8};
 			if (widget.GetClassId() == "ButtonWithText")
 				return {8, 8};
+			if (widget.GetClassId() == "LargeMarginTest")
+				return {64, 64};
 
 			return {};
 		}
@@ -155,7 +157,7 @@ class yuika::ScreenFriend
 			stack_entry.widget->SetValidation(Widget::Validation::Draw, true);
 
 			if (false)
-				api.DrawBorder(stack_entry.available_draw_rect, DrawApi::BorderStyle::Solid, DrawApi::GREEN);
+				api.DrawBorder(stack_entry.available_draw_rect, DrawApi::BorderStyle::Solid, DrawApi::BLUE);
 
 			// Update mini tree entry
 			if (stack_entry.mini != nullptr)
@@ -788,61 +790,72 @@ class yuika::BoxFriend
 	{
 		EXCEPT(no >= fwend.m_children.size(), 1); // TODO
 		auto& child_entry = fwend.m_children.at(no);
-		auto& row_start_entry = fwend.m_children.at(no - child_entry.position);
+		auto& row_start_entry = fwend.m_children.at(no - child_entry.row_position);
 		Vector next_offset;
 		Vector child_size;
+
+		const typename T::ChildEntry* next_child_entry =
+		    (no + 1 < fwend.m_children.size()) ? &fwend.m_children.at(no + 1) : nullptr;
 
 		switch (fwend.m_direction)
 		{
 		case Box::Direction::Horizontal:
 		{
+			const int m = api.Margin(*child_entry.widget).x / 2;
+			const int next_m = (next_child_entry != nullptr) ? api.Margin(*next_child_entry->widget).x / 2 : 0;
+
 			if (child_entry.widget->GetStretchX() == true)
 			{
 				available_size.x = api.MinimumSize(*child_entry.widget).x + row_start_entry.stretch;
-				if (static_cast<int>(child_entry.position) < row_start_entry.stretch_remainder)
+				if (static_cast<int>(child_entry.row_position) < row_start_entry.stretch_remainder)
 					available_size.x += 1;
+			}
+
+			if (child_entry.widget->GetStretchY() == true && fwend.m_wrap == true)
+			{
+				// Without this it will extend pass the point where wrap happens
+				// (where other widgets, that don't stretch, will wrap)
+				available_size.y = std::max(api.MinimumSize(*child_entry.widget).y, row_start_entry.vertical_size);
 			}
 
 			child_size = api.SizeOn(*child_entry.widget, available_size);
 			next_offset = {child_size.x, 0};
 
-			if (fwend.m_children.size() > 1)
-				next_offset.x -= api.Margin(*child_entry.widget).x / 2; // Chop right margin
+			next_offset.x -= std::min(next_m, m); // Chop right margin
 
 			if (fwend.m_wrap == true && no + 1 < fwend.m_children.size() &&
 			    fwend.m_children.at(no + 1).row != child_entry.row)
 			{
 				next_offset.x -= position.x + next_offset.x;
-				next_offset.y = api.MinimumSize(fwend).y; // Works, as minimum size is calculated without wrap
-				                                          // consideration (viewing box as a single row).
-				                                          // Tho, with this, all rows will have the same height.
-
-				next_offset.y -= api.Margin(*child_entry.widget).y / 2; // Chop upper margin
+				next_offset.y = row_start_entry.vertical_offset;
 			}
 		}
 		break;
 		case Box::Direction::Vertical:
 		{
+			const int m = api.Margin(*child_entry.widget).y / 2;
+			const int next_m = (next_child_entry != nullptr) ? api.Margin(*next_child_entry->widget).y / 2 : 0;
+
 			if (child_entry.widget->GetStretchY() == true)
 			{
 				available_size.y = api.MinimumSize(*child_entry.widget).y + row_start_entry.stretch;
-				if (static_cast<int>(child_entry.position) < row_start_entry.stretch_remainder)
+				if (static_cast<int>(child_entry.row_position) < row_start_entry.stretch_remainder)
 					available_size.y += 1;
 			}
+
+			if (child_entry.widget->GetStretchX() == true && fwend.m_wrap == true)
+				available_size.x = std::max(api.MinimumSize(*child_entry.widget).x, row_start_entry.vertical_size);
 
 			child_size = api.SizeOn(*child_entry.widget, available_size);
 			next_offset = {0, child_size.y};
 
-			if (fwend.m_children.size() > 1)
-				next_offset.y -= api.Margin(*child_entry.widget).y / 2; // Chop bottom margin
+			next_offset.y -= std::min(next_m, m); // Chop bottom margin
 
 			if (fwend.m_wrap == true && no + 1 < fwend.m_children.size() &&
 			    fwend.m_children.at(no + 1).row != child_entry.row)
 			{
+				next_offset.x = row_start_entry.vertical_offset;
 				next_offset.y -= position.y + next_offset.y;
-				next_offset.x = api.MinimumSize(fwend).x;
-
-				next_offset.x -= api.Margin(*child_entry.widget).x / 2; // Chop left margin
 			}
 		}
 		break;
@@ -886,6 +899,8 @@ void yuika::Box::OnDraw(DrawApi& api, Rect available_rect)
 		ChildEntry* row_start_entry = &m_children.at(0);
 		ChildEntry* previous_row_start_entry = &m_children.at(0);
 		row_start_entry->stretch = 0;
+		row_start_entry->vertical_offset = 0;
+		row_start_entry->vertical_size = 0;
 
 		int available_width;
 		switch (m_direction)
@@ -897,26 +912,38 @@ void yuika::Box::OnDraw(DrawApi& api, Rect available_rect)
 		size_t row_no = 0;
 		int row_stretch_childs_no = 0;
 		int row_min_width = 0;
-		int position = 0;
+		int row_position = 0;
+		int vertical_size = 0;
+		int vertical_offset = 0;
 
-		int child_margin = 0;
-		for (ChildEntry& child_entry : m_children)
+		int prev_m = 0;
+		int m = 0;
+		for (size_t i = 0; i < m_children.size(); i += 1)
 		{
+			auto& child_entry = m_children[i];
 			int child_min_width;
 			bool child_stretches;
 
 			switch (m_direction)
 			{
 			case Direction::Horizontal:
+			{
 				child_min_width = api.MinimumSize(*child_entry.widget).x;
 				child_stretches = child_entry.widget->GetStretchX();
-				child_margin = api.Margin(*child_entry.widget).x / 2;
-				break;
+
+				const int next_m = (i < m_children.size() - 1) ? api.Margin(*m_children[i + 1].widget).x / 2 : 0;
+				m = std::min(api.Margin(*child_entry.widget).x / 2, next_m);
+			}
+			break;
 			case Direction::Vertical:
+			{
 				child_min_width = api.MinimumSize(*child_entry.widget).y;
 				child_stretches = child_entry.widget->GetStretchY();
-				child_margin = api.Margin(*child_entry.widget).y / 2;
-				break;
+
+				const int next_m = (i < m_children.size() - 1) ? api.Margin(*m_children[i + 1].widget).y / 2 : 0;
+				m = std::min(api.Margin(*child_entry.widget).y / 2, next_m);
+			}
+			break;
 			}
 
 			// Wrap logic
@@ -924,26 +951,27 @@ void yuika::Box::OnDraw(DrawApi& api, Rect available_rect)
 			{
 				if (row_stretch_childs_no > 0)
 				{
-					// Add back last item's chopped margin, just because is the
-					// end of this row
-					const int m = (m_children.size() > 1) ? child_margin : 0;
-
-					row_start_entry->stretch = std::max(0, available_width - row_min_width - m) / row_stretch_childs_no;
+					row_start_entry->stretch =
+					    std::max(0, available_width - row_min_width - prev_m) / row_stretch_childs_no;
 					row_start_entry->stretch_remainder =
-					    std::max(0, available_width - row_min_width - m) % row_stretch_childs_no;
+					    std::max(0, available_width - row_min_width - prev_m) % row_stretch_childs_no;
 				}
 
 				row_no += 1;
 				row_stretch_childs_no = 0;
 				row_min_width = 0;
-				position = 0;
+				row_position = 0;
+
+				row_start_entry->vertical_size = vertical_size;
+				row_start_entry->vertical_offset = vertical_offset;
+				vertical_size = 0;
+				vertical_offset = 0;
 
 				previous_row_start_entry = row_start_entry;
 				row_start_entry = &child_entry;
 			}
 
-			if (m_children.size() > 1)
-				child_min_width -= child_margin; // Chop right margin
+			child_min_width -= m; // Chop right margin
 
 			// Generic row logic
 			row_stretch_childs_no += child_stretches;
@@ -952,18 +980,37 @@ void yuika::Box::OnDraw(DrawApi& api, Rect available_rect)
 			// Update child entry
 			child_entry.row = row_no;
 			child_entry.stretch_remainder = 0;
-			child_entry.position = static_cast<size_t>(position);
-			position += 1;
+			child_entry.row_position = static_cast<size_t>(row_position);
+			row_position += 1;
+
+			//
+			switch (m_direction)
+			{
+			case Direction::Horizontal:
+				if (api.MinimumSize(*child_entry.widget).y > vertical_offset)
+				{
+					vertical_size = api.MinimumSize(*child_entry.widget).y;
+					vertical_offset = api.MinimumSize(*child_entry.widget).y - m; // Chop right margin
+				}
+				break;
+			case Direction::Vertical:
+				if (api.MinimumSize(*child_entry.widget).x > vertical_offset)
+				{
+					vertical_size = api.MinimumSize(*child_entry.widget).x;
+					vertical_offset = api.MinimumSize(*child_entry.widget).x - m; // Chop upper margin
+				}
+				break;
+			}
+
+			prev_m = m;
 		}
 
 		// One final touch on row logic
 		if (row_stretch_childs_no > 0)
 		{
-			const int m = (m_children.size() > 1) ? child_margin : 0;
-
-			row_start_entry->stretch = std::max(0, available_width - row_min_width - m) / row_stretch_childs_no;
+			row_start_entry->stretch = std::max(0, available_width - row_min_width - prev_m) / row_stretch_childs_no;
 			row_start_entry->stretch_remainder =
-			    std::max(0, available_width - row_min_width - m) % row_stretch_childs_no;
+			    std::max(0, available_width - row_min_width - prev_m) % row_stretch_childs_no;
 
 			if (m_wrap == true && m_wrap_style == WrapStyle::Justify)
 			{
@@ -973,8 +1020,11 @@ void yuika::Box::OnDraw(DrawApi& api, Rect available_rect)
 					row_start_entry->stretch = 0;
 					row_start_entry->stretch_remainder = 0;
 				}
-				else
+				else if (row_start_entry->stretch > previous_row_start_entry->stretch)
 				{
+					// printf("%i vs %i, %i\n", row_start_entry->stretch, previous_row_start_entry->stretch,
+					// row_start_entry->stretch > previous_row_start_entry->stretch);
+
 					// Stretch, BUT, copying the stretching of previous row, makes rows a bit more uniform
 					row_start_entry->stretch = previous_row_start_entry->stretch;
 					row_start_entry->stretch_remainder = previous_row_start_entry->stretch_remainder;
@@ -992,21 +1042,39 @@ yuika::Vector yuika::Box::OnLayout(LayoutApi& api, Metric m, Vector available_si
 	{
 	case Metric::MinimumSize:
 	{
-		for (auto& child_entry : m_children)
+		int m = 0;
+		for (size_t i = 0; i < m_children.size(); i += 1)
 		{
+			auto& child_entry = m_children[i];
 			const Vector child_minimum_size = api.MinimumSize(*child_entry.widget);
 
 			switch (m_direction)
 			{
 			case Direction::Horizontal:
-				ret.x += child_minimum_size.x;
+			{
+				const int next_m = (i < m_children.size() - 1) ? api.Margin(*m_children[i + 1].widget).x / 2 : 0;
+				m = std::min(api.Margin(*child_entry.widget).x / 2, next_m);
+
+				ret.x += child_minimum_size.x - m; // Chop right margin
 				ret.y = std::max(child_minimum_size.y, ret.y);
-				break;
-			case Direction::Vertical:
-				ret.x = std::max(child_minimum_size.x, ret.x);
-				ret.y += child_minimum_size.y;
-				break;
 			}
+			break;
+			case Direction::Vertical:
+			{
+				const int next_m = (i < m_children.size() - 1) ? api.Margin(*m_children[i + 1].widget).y / 2 : 0;
+				m = std::min(api.Margin(*child_entry.widget).y / 2, next_m);
+
+				ret.x = std::max(child_minimum_size.x, ret.x);
+				ret.y += child_minimum_size.y - m; // Chop upper margin
+			}
+			break;
+			}
+		}
+
+		switch (m_direction)
+		{
+		case Direction::Horizontal: ret.x += m; break;
+		case Direction::Vertical: ret.y += m; break;
 		}
 
 		if (m_wrap == true && m_children.size() > 0) // Take size of first child only

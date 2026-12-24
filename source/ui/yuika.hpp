@@ -337,11 +337,13 @@ class Box : public Container
 	{
 		std::unique_ptr<Widget> widget;
 		size_t row;
-		size_t position; // In row
+		size_t row_position;
 
 		int stretch;           // This one is tricky, it's only defined
 		                       // on entries with 'position == 0'
 		int stretch_remainder; // This one as well!
+		int vertical_size;     // Same
+		int vertical_offset;   // Same
 	};
 
 	Direction m_direction;

@@ -82,8 +82,13 @@ SDL_AppResult SDL_AppInit(void** app_raw, int, char**)
 		goto return_failure;
 	}
 
-	app->window_size.x = 600;
-	app->window_size.y = 450;
+#ifndef NDEBUG
+	app->window_size.x = 800;
+	app->window_size.y = 600;
+#else
+	app->window_size.x = 640;
+	app->window_size.y = 480;
+#endif
 
 	if (SDL_CreateWindowAndRenderer("Test test test", app->window_size.x, app->window_size.y, SDL_WINDOW_RESIZABLE,
 	                                &app->window, &app->renderer) == false)

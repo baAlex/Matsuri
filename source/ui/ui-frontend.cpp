@@ -113,7 +113,8 @@ class TileFrame : public yui::Frame // Just decoration
 
 	TileFrame()
 	{
-		// SetStretch(true, false);
+		SetStretch(true, false); // Flex-like feature that sounds good on paper, but sadly,
+		//  looks nauseating when resizing the window
 		SetClassId("TileFrame");
 	}
 
@@ -250,6 +251,11 @@ void UiFrontend::CreateUi(yui::Frame& root)
 
 		voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Bass Drum").SetCookie(COOKIE_BD);
 		voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Snare Drum").SetCookie(COOKIE_SD);
+
+#ifndef NDEBUG
+		voices.AddNewChild<yuika::ButtonWithText>(":)").SetClassId("LargeMarginTest");
+#endif
+
 		voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Hat Closed").SetCookie(COOKIE_HC);
 		voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Hat Open").SetCookie(COOKIE_HO);
 		voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Cymbal").SetCookie(COOKIE_CY);
@@ -265,6 +271,24 @@ void UiFrontend::CreateUi(yui::Frame& root)
 #ifndef NDEBUG
 	main_container.AddNewChild<yui::ButtonWithText>("[status bar]").SetStretch(true, false);
 #endif
+
+#ifndef NDEBUG
+	// #if 0
+	auto& dev_toolbar2 = main_container.AddNewChild<yui::VBox>(true);
+	dev_toolbar2.SetStretch(true, true);
+	dev_toolbar2.AddNewChild<yui::Text>("Vertical here");
+	dev_toolbar2.AddNewChild<yui::ButtonWithText>("File");
+	dev_toolbar2.AddNewChild<yui::ButtonWithText>("Edit");
+	dev_toolbar2.AddNewChild<yui::Button>().SetStretch(true, true);
+	dev_toolbar2.AddNewChild<yui::ButtonWithText>("View");
+	dev_toolbar2.AddNewChild<yui::ButtonWithText>("Format");
+	dev_toolbar2.AddNewChild<yui::ButtonWithText>("Tools");
+	dev_toolbar2.AddNewChild<yui::ButtonWithText>("Table");
+	dev_toolbar2.AddNewChild<yui::ButtonWithText>("Window");
+	dev_toolbar2.AddNewChild<yui::ButtonWithText>("Help");
+	dev_toolbar2.AddNewChild<yui::ButtonWithText>("?");
+#endif
+
 #else
 	main_container.AddNewChild<yui::Text>("Simple test");
 	main_container.AddNewChild<yui::ButtonWithText>("Hello 1");
