@@ -763,6 +763,7 @@ yuika::Box::Box(Direction direction, bool wrap, WrapStyle wrap_style) : Containe
 	m_scrollable_y = false;
 	m_wrap_style = wrap_style;
 	m_scroll = {};
+	m_content_size = {};
 	SetClassId("Box");
 }
 
@@ -861,7 +862,7 @@ class yuika::BoxFriend
 		break;
 		}
 
-		return {*child_entry.widget, fwend.m_scroll, child_size, next_offset};
+		return {*child_entry.widget, {-fwend.m_scroll.x, -fwend.m_scroll.y}, child_size, next_offset};
 	}
 };
 
@@ -884,154 +885,176 @@ void yuika::Box::OnDraw(DrawApi& api, Rect available_rect)
 
 	api.SetHitRectangle(available_rect);
 
+	// Do layout calculations,
+	// this is a good place, OnDraw() always get called before any GetChildInLayout()
+	ResizeLayout(api, available_rect);
+
+	// Scrolling, it needs above layout thing,
+	// otherwise we couldn't known content size
 	if (m_scrollable_x == true || m_scrollable_y == true)
+	{
 		api.DrawRectangle(available_rect, DrawApi::SCROLL_AREA_BACKGROUND);
 
-	// Do layout calculations,
-	// OnDraw() always get called before any GetChildInLayout(),
-	// so this's a good place. Also, note that nomenclature here
-	// is horizontal-centric even if boxes can be vertical
-	if (m_updated_layout_at.x != available_rect.size.x || m_updated_layout_at.y != available_rect.size.y)
+		if (available_rect.size.y < m_content_size.y)
+			m_scroll.y = std::min(std::max(m_scroll.y, 0), m_content_size.y - available_rect.size.y);
+		else
+			m_scroll.y = 0;
+
+		if (available_rect.size.x < m_content_size.x)
+			m_scroll.x = std::min(std::max(m_scroll.x, 0), m_content_size.x - available_rect.size.x);
+		else
+			m_scroll.x = 0;
+	}
+}
+
+void yuika::Box::ResizeLayout(DrawApi& api, Rect available_rect)
+{
+	// Note, nomenclature here is horizontal-centric even if boxes can be vertical
+	if (m_updated_layout_at.x == available_rect.size.x && m_updated_layout_at.y == available_rect.size.y)
+		return;
+	m_updated_layout_at = available_rect.size;
+
+	ChildEntry* row_start_entry = &m_children.at(0);
+	ChildEntry* previous_row_start_entry = &m_children.at(0);
+	row_start_entry->stretch = 0;
+	row_start_entry->stretch_remainder = 0;
+	row_start_entry->vertical_size = 0;
+	row_start_entry->vertical_offset = 0;
+
+	m_content_size = {};
+
+	int available_width;
+	switch (m_direction)
 	{
-		// printf("%p Bep bop, doing expensive layout update...\n", reinterpret_cast<void*>(this));
-		m_updated_layout_at = available_rect.size;
+	case Direction::Horizontal: available_width = available_rect.size.x; break;
+	case Direction::Vertical: available_width = available_rect.size.y; break;
+	}
 
-		ChildEntry* row_start_entry = &m_children.at(0);
-		ChildEntry* previous_row_start_entry = &m_children.at(0);
-		row_start_entry->stretch = 0;
-		row_start_entry->vertical_offset = 0;
-		row_start_entry->vertical_size = 0;
+	size_t row_no = 0;
+	int row_stretch_childs_no = 0;
+	int row_min_width = 0;
+	size_t row_position = 0;
+	int row_vertical_size = 0;
+	int row_vertical_offset = 0;
+	int prev_m = 0;
+	int m = 0;
 
-		int available_width;
+	for (size_t i = 0; i < m_children.size(); i += 1)
+	{
+		auto& child_entry = m_children[i];
+		int child_min_width;
+		int child_min_height;
+		bool child_stretches;
+
 		switch (m_direction)
 		{
-		case Direction::Horizontal: available_width = available_rect.size.x; break;
-		case Direction::Vertical: available_width = available_rect.size.y; break;
+		case Direction::Horizontal:
+		{
+			child_min_width = api.MinimumSize(*child_entry.widget).x;
+			child_min_height = api.MinimumSize(*child_entry.widget).y;
+			child_stretches = child_entry.widget->GetStretchX();
+
+			const int next_m = (i < m_children.size() - 1) ? api.Margin(*m_children[i + 1].widget).x / 2 : 0;
+			m = std::min(api.Margin(*child_entry.widget).x / 2, next_m);
+		}
+		break;
+		case Direction::Vertical:
+		{
+			child_min_width = api.MinimumSize(*child_entry.widget).y;
+			child_min_height = api.MinimumSize(*child_entry.widget).x;
+			child_stretches = child_entry.widget->GetStretchY();
+
+			const int next_m = (i < m_children.size() - 1) ? api.Margin(*m_children[i + 1].widget).y / 2 : 0;
+			m = std::min(api.Margin(*child_entry.widget).y / 2, next_m);
+		}
+		break;
 		}
 
-		size_t row_no = 0;
-		int row_stretch_childs_no = 0;
-		int row_min_width = 0;
-		int row_position = 0;
-		int vertical_size = 0;
-		int vertical_offset = 0;
-
-		int prev_m = 0;
-		int m = 0;
-		for (size_t i = 0; i < m_children.size(); i += 1)
+		// Wrap logic
+		if (row_min_width + child_min_width > available_width)
 		{
-			auto& child_entry = m_children[i];
-			int child_min_width;
-			bool child_stretches;
-
-			switch (m_direction)
+			if (row_stretch_childs_no > 0)
 			{
-			case Direction::Horizontal:
-			{
-				child_min_width = api.MinimumSize(*child_entry.widget).x;
-				child_stretches = child_entry.widget->GetStretchX();
-
-				const int next_m = (i < m_children.size() - 1) ? api.Margin(*m_children[i + 1].widget).x / 2 : 0;
-				m = std::min(api.Margin(*child_entry.widget).x / 2, next_m);
-			}
-			break;
-			case Direction::Vertical:
-			{
-				child_min_width = api.MinimumSize(*child_entry.widget).y;
-				child_stretches = child_entry.widget->GetStretchY();
-
-				const int next_m = (i < m_children.size() - 1) ? api.Margin(*m_children[i + 1].widget).y / 2 : 0;
-				m = std::min(api.Margin(*child_entry.widget).y / 2, next_m);
-			}
-			break;
+				row_start_entry->stretch =
+				    std::max(0, available_width - row_min_width - prev_m) / row_stretch_childs_no;
+				row_start_entry->stretch_remainder =
+				    std::max(0, available_width - row_min_width - prev_m) % row_stretch_childs_no;
 			}
 
-			// Wrap logic
-			if (m_wrap == true && row_min_width + child_min_width > available_width)
-			{
-				if (row_stretch_childs_no > 0)
-				{
-					row_start_entry->stretch =
-					    std::max(0, available_width - row_min_width - prev_m) / row_stretch_childs_no;
-					row_start_entry->stretch_remainder =
-					    std::max(0, available_width - row_min_width - prev_m) % row_stretch_childs_no;
-				}
+			row_start_entry->vertical_size = row_vertical_size;
+			row_start_entry->vertical_offset = row_vertical_offset;
 
-				row_no += 1;
-				row_stretch_childs_no = 0;
-				row_min_width = 0;
-				row_position = 0;
+			m_content_size.x = std::max(m_content_size.x, row_min_width);
+			m_content_size.y += row_vertical_offset;
 
-				row_start_entry->vertical_size = vertical_size;
-				row_start_entry->vertical_offset = vertical_offset;
-				vertical_size = 0;
-				vertical_offset = 0;
+			row_no += 1;
+			row_stretch_childs_no = 0;
+			row_min_width = 0;
+			row_position = 0;
+			row_vertical_size = 0;
+			row_vertical_offset = 0;
 
-				previous_row_start_entry = row_start_entry;
-				row_start_entry = &child_entry;
-			}
-
-			child_min_width -= m; // Chop right margin
-
-			// Generic row logic
-			row_stretch_childs_no += child_stretches;
-			row_min_width += child_min_width;
-
-			// Update child entry
-			child_entry.row = row_no;
-			child_entry.stretch_remainder = 0;
-			child_entry.row_position = static_cast<size_t>(row_position);
-			row_position += 1;
-
-			//
-			switch (m_direction)
-			{
-			case Direction::Horizontal:
-				if (api.MinimumSize(*child_entry.widget).y > vertical_offset)
-				{
-					vertical_size = api.MinimumSize(*child_entry.widget).y;
-					vertical_offset = api.MinimumSize(*child_entry.widget).y - m; // Chop right margin
-				}
-				break;
-			case Direction::Vertical:
-				if (api.MinimumSize(*child_entry.widget).x > vertical_offset)
-				{
-					vertical_size = api.MinimumSize(*child_entry.widget).x;
-					vertical_offset = api.MinimumSize(*child_entry.widget).x - m; // Chop upper margin
-				}
-				break;
-			}
-
-			prev_m = m;
+			previous_row_start_entry = row_start_entry;
+			row_start_entry = &child_entry;
 		}
 
-		// One final touch on row logic
-		if (row_stretch_childs_no > 0)
+		if (child_min_height > row_vertical_size)
 		{
-			row_start_entry->stretch = std::max(0, available_width - row_min_width - prev_m) / row_stretch_childs_no;
-			row_start_entry->stretch_remainder =
-			    std::max(0, available_width - row_min_width - prev_m) % row_stretch_childs_no;
+			row_vertical_size = child_min_height;
+			row_vertical_offset = child_min_height - m; // Chop right margin / upper margin
+			// TODO, that 'm' subtraction is a compromise, a real implementation should
+			// check all upper margins of next row... which I'm not doing right now,
+			// I'm just taking next item margin in account
+		}
 
-			if (m_wrap == true && m_wrap_style == WrapStyle::Justify)
+		// Update child entry
+		child_entry.row = row_no;
+		child_entry.row_position = row_position;
+
+		// Update row
+		child_min_width -= m; // Chop right margin
+
+		row_stretch_childs_no += child_stretches;
+		row_min_width += child_min_width;
+
+		row_position += 1;
+		prev_m = m;
+	}
+
+	// One final touch on last row
+	if (row_stretch_childs_no > 0)
+	{
+		row_start_entry->stretch = std::max(0, available_width - row_min_width - prev_m) / row_stretch_childs_no;
+		row_start_entry->stretch_remainder =
+		    std::max(0, available_width - row_min_width - prev_m) % row_stretch_childs_no;
+
+		row_start_entry->vertical_size = row_vertical_size;
+		row_start_entry->vertical_offset = row_vertical_offset;
+
+		m_content_size.x = std::max(m_content_size.x, row_min_width);
+		m_content_size.y += row_vertical_size;
+
+		if (m_wrap_style == WrapStyle::Justify)
+		{
+			// Don't stretch, it looks like "Justify Text" in text editors
+			if (previous_row_start_entry == row_start_entry)
 			{
-				if (previous_row_start_entry == row_start_entry)
-				{
-					// Don't stretch, it looks like "Justify Text" in text editors
-					row_start_entry->stretch = 0;
-					row_start_entry->stretch_remainder = 0;
-				}
-				else if (row_start_entry->stretch > previous_row_start_entry->stretch)
-				{
-					// printf("%i vs %i, %i\n", row_start_entry->stretch, previous_row_start_entry->stretch,
-					// row_start_entry->stretch > previous_row_start_entry->stretch);
+				row_start_entry->stretch = 0;
+				row_start_entry->stretch_remainder = 0;
+			}
 
-					// Stretch, BUT, copying the stretching of previous row, makes rows a bit more uniform
-					row_start_entry->stretch = previous_row_start_entry->stretch;
-					row_start_entry->stretch_remainder = previous_row_start_entry->stretch_remainder;
-				}
+			// Stretch, BUT, copying the stretching of previous row, makes rows a bit more uniform
+			else if (row_start_entry->stretch > previous_row_start_entry->stretch)
+			{
+				row_start_entry->stretch = previous_row_start_entry->stretch;
+				row_start_entry->stretch_remainder = previous_row_start_entry->stretch_remainder;
 			}
 		}
 	}
+
+	// Even more final touches, the nomenclature is flipped
+	if (m_direction == Direction::Vertical)
+		std::swap(m_content_size.x, m_content_size.y);
 }
 
 yuika::Vector yuika::Box::OnLayout(LayoutApi& api, Metric m, Vector available_size) const
@@ -1071,13 +1094,19 @@ yuika::Vector yuika::Box::OnLayout(LayoutApi& api, Metric m, Vector available_si
 			}
 		}
 
-		switch (m_direction)
+		switch (m_direction) // TODO, too many switches
 		{
 		case Direction::Horizontal: ret.x += m; break;
 		case Direction::Vertical: ret.y += m; break;
 		}
 
-		if (m_wrap == true && m_children.size() > 0) // Take size of first child only
+		switch (m_direction) // TODO, too many switches
+		{
+		case Direction::Horizontal: ret.y = (m_scrollable_y == true) ? 0 : ret.y; break;
+		case Direction::Vertical: ret.x = (m_scrollable_x == true) ? 0 : ret.x; break;
+		}
+
+		if (m_wrap == true && m_children.size() > 0) // Take size of first child only // TODO, too many switches
 		{
 			switch (m_direction)
 			{
@@ -1128,7 +1157,8 @@ yuika::EventPropagation yuika::Box::OnMouse(MouseGesture gesture, Vector, uint32
 	case MouseGesture::ScrollUp:
 		if (m_scrollable_y == true)
 		{
-			m_scroll.y += 48; // TODO, ask the OS (good luck with Linux)
+			m_scroll.y -= 48; // TODO, ask the OS (good luck with Linux)
+
 			SetValidation(Widget::Validation::Draw, false);
 			return EventPropagation::StopIt; // TODO, check how web browsers resolve scrollables inside scrollables
 		}
@@ -1136,7 +1166,8 @@ yuika::EventPropagation yuika::Box::OnMouse(MouseGesture gesture, Vector, uint32
 	case MouseGesture::ScrollDown:
 		if (m_scrollable_y == true)
 		{
-			m_scroll.y -= 48;
+			m_scroll.y += 48;
+
 			SetValidation(Widget::Validation::Draw, false);
 			return EventPropagation::StopIt;
 		}

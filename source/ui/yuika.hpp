@@ -355,6 +355,10 @@ class Box : public Container
 
 	WrapStyle m_wrap_style;
 	Vector m_scroll;
+	Vector m_content_size;
+
+  private:
+	void ResizeLayout(DrawApi& api, Rect available_rect);
 };
 
 
