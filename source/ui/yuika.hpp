@@ -31,6 +31,8 @@ struct Vector
 	// clang-format off
 	Vector& operator+=(const Vector& other) { this->x += other.x; this->y += other.y; return *this; }
 	Vector& operator-=(const Vector& other) { this->x -= other.x; this->y -= other.y; return *this; }
+	Vector& operator*=(const Vector& other) { this->x *= other.x; this->y *= other.y; return *this; }
+	Vector& operator/=(const Vector& other) { this->x /= other.x; this->y /= other.y; return *this; }
 
 	Vector& operator+=(int other) { this->x += other; this->y += other; return *this; }
 	Vector& operator-=(int other) { this->x -= other; this->y -= other; return *this; }
@@ -39,6 +41,9 @@ struct Vector
 
 	Vector operator+(const Vector& other) const { return {this->x + other.x, this->y + other.y}; }
 	Vector operator-(const Vector& other) const { return {this->x - other.x, this->y - other.y}; }
+	Vector operator*(const Vector& other) const { return {this->x * other.x, this->y * other.y}; }
+	Vector operator/(const Vector& other) const { return {this->x / other.x, this->y / other.y}; }
+
 	Vector operator+(int other) const           { return {this->x + other, this->y + other}; }
 	Vector operator-(int other) const           { return {this->x - other, this->y - other}; }
 	Vector operator*(int other) const           { return {this->x * other, this->y * other}; }
@@ -98,16 +103,20 @@ enum class MouseGesture : uint8_t
 
 	Enters, // Enters the widget
 	Leaves, // Guess it
-
-	ScrollUp,
-	ScrollDown
 };
 
 enum class EventPropagation : uint8_t
 {
 	KeepPassingIt,
+	TakePlaceAsTarget,
 	StopIt,
-	TakePlaceAsTarget
+};
+
+enum class ScrollPropagation : uint8_t
+{
+	KeepPassingIt,
+	WeConsumedIt,
+	StopIt,
 };
 
 class Widget;
@@ -119,9 +128,14 @@ class LayoutApi
 	virtual Vector Margin(const Widget&) = 0;
 	virtual Vector MinimumSize(const Widget&) = 0;
 	virtual Vector SizeOn(const Widget&, Vector available_size) = 0;
+	virtual Vector ScrollFactor(const Widget&) = 0;
 };
 
-class DrawApi : public LayoutApi
+class EventApi : public virtual LayoutApi
+{
+};
+
+class DrawApi : public virtual LayoutApi
 {
   public:
 	using Colour = uint32_t;
@@ -213,12 +227,15 @@ class Widget
 	enum class Metric
 	{
 		MinimumSize,
-		SizeOn
+		SizeOn,
+		ScrollFactor
 	};
 
 	virtual Vector OnLayout(LayoutApi& api, Metric, Vector) const;
 	virtual void OnDraw(DrawApi& api, Rect available_rect);
-	virtual EventPropagation OnMouse(MouseGesture gesture, Vector cursor_pos, uint32_t& cookie, const Widget& target);
+	virtual EventPropagation OnMouse(EventApi& api, MouseGesture gesture, Vector cursor_pos, uint32_t& cookie,
+	                                 const Widget& target);
+	virtual ScrollPropagation OnScroll(EventApi& api, Vector amount, uint32_t&, const Widget&);
 
 	virtual Widget& SetStretch(bool x, bool y);
 	virtual bool GetStretchX() const;
@@ -326,12 +343,10 @@ class Box : public Container
 	ChildInLayout GetChildInLayout(LayoutApi& api, size_t no, Vector available_size, Vector position) const override;
 	Vector OnLayout(LayoutApi& api, Metric, Vector) const override;
 	void OnDraw(DrawApi& api, Rect available_rect) override;
-	EventPropagation OnMouse(MouseGesture gesture, Vector, uint32_t&, const Widget&) override;
+	ScrollPropagation OnScroll(EventApi&, Vector, uint32_t&, const Widget&) override;
 
   protected:
 	friend BoxFriend; // :)
-
-	Vector m_updated_layout_at;
 
 	struct ChildEntry
 	{
@@ -354,11 +369,14 @@ class Box : public Container
 	bool m_scrollable_y : 1;
 
 	WrapStyle m_wrap_style;
-	Vector m_scroll;
+
+	Rect m_available_rect;
 	Vector m_content_size;
+	Vector m_scroll; // Use Scroll() to change it
 
   private:
-	void ResizeLayout(DrawApi& api, Rect available_rect);
+	void ResizeLayout(DrawApi& api);
+	void Scroll(Vector);
 };
 
 
@@ -407,7 +425,7 @@ class Button : public Frame
 	Widget::ChildInLayout GetChildInLayout(LayoutApi& api, size_t, Vector available_size,
 	                                       Vector position) const override;
 	void OnDraw(DrawApi& api, Rect available_rect) override;
-	EventPropagation OnMouse(MouseGesture gesture, Vector, uint32_t&, const Widget& target) override;
+	EventPropagation OnMouse(EventApi&, MouseGesture gesture, Vector, uint32_t&, const Widget& target) override;
 
   protected:
 	Style m_style;
@@ -437,7 +455,7 @@ class Screen
 	void MousePress(Vector cursor_pos);
 	void MouseRelease(Vector cursor_pos);
 	void MouseMoves(Vector cursor_pos);
-	void MouseScroll(Vector cursor_pos, Vector scroll);
+	void MouseScroll(Vector cursor_pos, Vector amount);
 
 	Frame& GetRoot();
 
@@ -505,7 +523,8 @@ class Screen
 	bool m_layout_valid;
 
 	void CreateMiniTree();
-	void Bubble(MouseGesture gesture, Vector cursor_pos, MiniTreeEntry* target);
+	void MouseBubble(MouseGesture, Vector, MiniTreeEntry* target);
+	void ScrollBubble(Vector, MiniTreeEntry* target);
 };
 
 } // namespace yuika

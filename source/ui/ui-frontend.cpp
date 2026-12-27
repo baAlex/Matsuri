@@ -19,21 +19,23 @@ namespace yui = yuika;
 
 // Cookies are easier to check than ids (strings are nasty)
 
-static constexpr uint32_t COOKIE_VOL = 0b000'001;
-static constexpr uint32_t COOKIE_PAN = 0b000'010;
-static constexpr uint32_t COOKIE_TUN = 0b000'011;
-static constexpr uint32_t COOKIE_LEN = 0b000'100;
-static constexpr uint32_t COOKIE_MUTE = 0b000'101;
-static constexpr uint32_t COOKIE_SOLO = 0b000'110;
-static constexpr uint32_t COOKIE_MORE = 0b000'111;
+static constexpr uint32_t COOKIE_VOL = 0b0000'001;
+static constexpr uint32_t COOKIE_PAN = 0b0000'010;
+static constexpr uint32_t COOKIE_TUN = 0b0000'011;
+static constexpr uint32_t COOKIE_LEN = 0b0000'100;
+static constexpr uint32_t COOKIE_MUTE = 0b0000'101;
+static constexpr uint32_t COOKIE_SOLO = 0b0000'110;
+static constexpr uint32_t COOKIE_MORE = 0b0000'111;
 
-static constexpr uint32_t COOKIE_BD = 0b001'000;
-static constexpr uint32_t COOKIE_SD = 0b010'000;
-static constexpr uint32_t COOKIE_HC = 0b011'000;
-static constexpr uint32_t COOKIE_HO = 0b100'000;
-static constexpr uint32_t COOKIE_CY = 0b101'000;
-static constexpr uint32_t COOKIE_TH = 0b110'000;
-static constexpr uint32_t COOKIE_TL = 0b111'000;
+static constexpr uint32_t COOKIE_BD = 0b0001'000;
+static constexpr uint32_t COOKIE_SD = 0b0010'000;
+static constexpr uint32_t COOKIE_HC = 0b0011'000;
+static constexpr uint32_t COOKIE_HO = 0b0100'000;
+static constexpr uint32_t COOKIE_CY = 0b0101'000;
+static constexpr uint32_t COOKIE_TH = 0b0110'000;
+static constexpr uint32_t COOKIE_TL = 0b0111'000;
+
+static constexpr uint32_t COOKIE_SCROLL_AREA = 0b1000'000;
 
 
 class Knob : public yui::Button
@@ -44,15 +46,6 @@ class Knob : public yui::Button
 		auto& box = SetNewChild<yui::VBox>();
 		box.AddNewChild<yui::Text>(measure);
 		box.AddNewChild<yui::Text>(label);
-	}
-
-	yui::EventPropagation OnMouse(yui::MouseGesture gesture, yui::Vector position, uint32_t& cookie,
-	                              const Widget& target) override
-	{
-		const auto ret = yui::Button::OnMouse(gesture, position, cookie, target);
-		if (target.GetClassId() == "ButtonWithText")
-			cookie = GetCookie(); // Replace with our cookie
-		return ret;
 	}
 };
 
@@ -89,7 +82,8 @@ class VoiceTile : public yui::HBox
 		row4.AddNewChild<Knob>("LEN", "100%").SetCookie(COOKIE_LEN).SetStretch(true, false);
 	}
 
-	yui::EventPropagation OnMouse(yui::MouseGesture, yui::Vector, uint32_t& cookie, const yui::Widget&) override
+	yui::EventPropagation OnMouse(yui::EventApi&, yui::MouseGesture, yui::Vector, uint32_t& cookie,
+	                              const yui::Widget&) override
 	{
 		cookie |= GetCookie(); // Append our cookie
 		return yui::EventPropagation::KeepPassingIt;
@@ -124,6 +118,7 @@ class TileFrame : public yui::Frame // Just decoration
 		{
 		case Metric::MinimumSize: return (m_content != nullptr) ? api.MinimumSize(*m_content) + PADDING : yui::Vector{};
 		case Metric::SizeOn: return Frame::OnLayout(api, m, available_size);
+		case Metric::ScrollFactor: return {};
 		}
 	}
 
@@ -166,6 +161,7 @@ class ScrollFrame : public yui::Frame // Just changes the size behaviour and add
 		{
 		case Metric::MinimumSize: return yui::Vector{PADDING, PADDING}; // Ignore child size
 		case Metric::SizeOn: return yui::Frame::OnLayout(api, m, available_size);
+		case Metric::ScrollFactor: return {};
 		}
 	}
 
@@ -204,12 +200,20 @@ class ScrollBar : public yui::VBox
 
 class MainContainer : public yui::VBox
 {
-	yui::EventPropagation OnMouse(yui::MouseGesture gesture, yui::Vector, uint32_t& cookie, const yui::Widget&) override
+	yui::EventPropagation OnMouse(yui::EventApi&, yui::MouseGesture gesture, yui::Vector, uint32_t& cookie,
+	                              const yui::Widget&) override
 	{
 		if (cookie != 0 && gesture == yui::MouseGesture::Press)
 			printf("Received cookie %b\n", cookie); // TODO, do proper decoding, check for zero is good enough for now
 
 		return yui::EventPropagation::StopIt; // No more bubbling, thanks
+	}
+
+	yui::ScrollPropagation OnScroll(yui::EventApi& api, yui::Vector, uint32_t& cookie,
+	                                const yui::Widget& target) override
+	{
+		printf("Received scroll cookie %b, %i\n", cookie, api.ScrollFactor(target).y);
+		return yui::ScrollPropagation::StopIt;
 	}
 };
 
@@ -235,36 +239,37 @@ void UiFrontend::CreateUi(yui::Frame& root)
 	dev_toolbar.AddNewChild<yui::ButtonWithText>("?");
 #endif
 
-	auto& scrollable_hbox = main_container.AddNewChild<yui::HBox>();
-	scrollable_hbox.SetStretch(true, true);
+	auto& main_area = main_container.AddNewChild<yui::HBox>();
+	main_area.SetStretch(true, true);
 
 #ifndef NDEBUG
-	scrollable_hbox.AddNewChild<ScrollBar>(); // To the left, for debugging purposes, it
-	                                          // should expose ScrollFrame's corner cases
+	main_area.AddNewChild<ScrollBar>(); // To the left, for debugging purposes, it
+	                                    // should expose ScrollFrame's corner cases
 #endif
 
-	auto& scroll_frame = scrollable_hbox.AddNewChild<ScrollFrame>();
+	auto& scroll_frame = main_area.AddNewChild<ScrollFrame>();
 	{
-		auto& voices = scroll_frame.SetNewChild<yui::HBox>(true, yui::HBox::WrapStyle::Justify);
-		voices.SetStretch(true, true);
-		voices.SetScroll(false, true);
+		auto& scroll_area = scroll_frame.SetNewChild<yui::HBox>(true, yui::HBox::WrapStyle::Justify);
+		scroll_area.SetStretch(true, true);
+		scroll_area.SetScroll(false, true);
+		scroll_area.SetCookie(COOKIE_SCROLL_AREA);
 
-		voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Bass Drum").SetCookie(COOKIE_BD);
-		voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Snare Drum").SetCookie(COOKIE_SD);
+		scroll_area.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Bass Drum").SetCookie(COOKIE_BD);
+		scroll_area.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Snare Drum").SetCookie(COOKIE_SD);
 
 #ifndef NDEBUG
-		voices.AddNewChild<yuika::ButtonWithText>(":)").SetClassId("LargeMarginTest");
+		scroll_area.AddNewChild<yuika::ButtonWithText>(":)").SetClassId("LargeMarginTest");
 #endif
 
-		voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Hat Closed").SetCookie(COOKIE_HC);
-		voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Hat Open").SetCookie(COOKIE_HO);
-		voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Cymbal").SetCookie(COOKIE_CY);
-		voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Tom High").SetCookie(COOKIE_TH);
-		voices.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Tom Low").SetCookie(COOKIE_TL);
-		voices.AddNewChild<TileFrame>().SetNewChild<AboutTile>();
+		scroll_area.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Hat Closed").SetCookie(COOKIE_HC);
+		scroll_area.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Hat Open").SetCookie(COOKIE_HO);
+		scroll_area.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Cymbal").SetCookie(COOKIE_CY);
+		scroll_area.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Tom High").SetCookie(COOKIE_TH);
+		scroll_area.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Tom Low").SetCookie(COOKIE_TL);
+		scroll_area.AddNewChild<TileFrame>().SetNewChild<AboutTile>();
 	}
 
-	scrollable_hbox.AddNewChild<ScrollBar>(); // And again
+	main_area.AddNewChild<ScrollBar>(); // And again
 
 	// I cannot think on a purpose for a status bar, so far it only
 	// helps on debuging the layout
