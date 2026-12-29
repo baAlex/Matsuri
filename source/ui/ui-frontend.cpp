@@ -66,20 +66,26 @@ class VoiceTile : public yui::HBox
 
 		auto& row2 = vbox.AddNewChild<yui::HBox>();
 		row2.SetStretch(true, false);
-		row2.AddNewChild<yui::ButtonWithText>("M").SetCookie(COOKIE_MUTE);
-		row2.AddNewChild<yui::ButtonWithText>("S").SetCookie(COOKIE_SOLO);
-		row2.AddNewChild<yui::Spacer>();
-		row2.AddNewChild<yui::ButtonWithText>("+").SetCookie(COOKIE_MORE);
 
-		auto& row3 = vbox.AddNewChild<yui::HBox>();
-		row3.SetStretch(true, false);
-		row3.AddNewChild<Knob>("VOL", "100%").SetCookie(COOKIE_VOL).SetStretch(true, false);
-		row3.AddNewChild<Knob>("PAN", "CEN").SetCookie(COOKIE_PAN).SetStretch(true, false);
+		auto& options = row2.AddNewChild<yui::VBox>();
+		options.AddNewChild<yui::ButtonWithText>("M").SetCookie(COOKIE_MUTE).SetStretch(true, false);
+		options.AddNewChild<yui::ButtonWithText>("S").SetCookie(COOKIE_SOLO).SetStretch(true, false);
+		options.AddNewChild<yui::ButtonWithText>("+").SetCookie(COOKIE_MORE).SetStretch(true, false);
 
-		auto& row4 = vbox.AddNewChild<yui::HBox>();
-		row4.SetStretch(true, false);
-		row4.AddNewChild<Knob>("TUN", "0").SetCookie(COOKIE_TUN).SetStretch(true, false);
-		row4.AddNewChild<Knob>("LEN", "100%").SetCookie(COOKIE_LEN).SetStretch(true, false);
+		auto& knobs = row2.AddNewChild<yui::VBox>();
+		{
+			knobs.SetStretch(true, false);
+
+			auto& vol_pan = knobs.AddNewChild<yui::HBox>();
+			vol_pan.SetStretch(true, false);
+			vol_pan.AddNewChild<Knob>("VOL", "100%").SetCookie(COOKIE_VOL).SetStretch(true, false);
+			vol_pan.AddNewChild<Knob>("PAN", "CEN").SetCookie(COOKIE_PAN).SetStretch(true, false);
+
+			auto& tun_len = knobs.AddNewChild<yui::HBox>();
+			tun_len.SetStretch(true, false);
+			tun_len.AddNewChild<Knob>("TUN", "0").SetCookie(COOKIE_TUN).SetStretch(true, false);
+			tun_len.AddNewChild<Knob>("LEN", "100%").SetCookie(COOKIE_LEN).SetStretch(true, false);
+		}
 	}
 
 	yui::EventPropagation OnMouse(yui::EventApi&, yui::MouseGesture, yui::Vector, uint32_t& cookie,
@@ -144,62 +150,49 @@ class TileFrame : public yui::Frame // Just decoration
 };
 
 
-class ScrollFrame : public yui::Frame // Just changes the size behaviour and adds a border
+/*class ScrollFrame : public yui::Frame // Just changes the size behaviour and adds a border
 {
   public:
-	static constexpr int PADDING = 2;
+    static constexpr int PADDING = 2;
 
-	ScrollFrame()
-	{
-		SetClassId("ScrollFrame");
-		SetStretch(true, true);
-	}
+    ScrollFrame()
+    {
+        SetClassId("ScrollFrame");
+        SetStretch(true, true);
+    }
 
-	yui::Vector OnLayout(yui::LayoutApi& api, Metric m, yui::Vector available_size) const override
-	{
-		switch (m)
-		{
-		case Metric::MinimumSize: return yui::Vector{PADDING, PADDING}; // Ignore child size
-		case Metric::SizeOn: return yui::Frame::OnLayout(api, m, available_size);
-		case Metric::ScrollFactor: return {};
-		}
-	}
+    yui::Vector OnLayout(yui::LayoutApi& api, Metric m, yui::Vector available_size) const override
+    {
+        switch (m)
+        {
+        case Metric::MinimumSize: return yui::Vector{PADDING, PADDING}; // Ignore child size
+        case Metric::SizeOn: return yui::Frame::OnLayout(api, m, available_size);
+        case Metric::ScrollFactor: return {};
+        }
+    }
 
-	yui::Widget::ChildInLayout GetChildInLayout(yui::LayoutApi&, size_t, yui::Vector size, yui::Vector) const override
-	{
-		return {*m_content, {PADDING / 2, PADDING / 2}, size - PADDING, {}}; // We don't ask child regarding size
-	}
+    yui::Widget::ChildInLayout GetChildInLayout(yui::LayoutApi&, size_t, yui::Vector size, yui::Vector) const override
+    {
+        return {*m_content, {PADDING / 2, PADDING / 2}, size - PADDING, {}}; // We don't ask child regarding size
+    }
 
-	void OnDraw(yui::DrawApi& api, yui::Rect available_rect) override
-	{
-		assert(available_rect.size.x >= api.MinimumSize(*this).x - api.Margin(*this).x);
-		assert(available_rect.size.y >= api.MinimumSize(*this).y - api.Margin(*this).y);
+    void OnDraw(yui::DrawApi& api, yui::Rect available_rect) override
+    {
+        assert(available_rect.size.x >= api.MinimumSize(*this).x - api.Margin(*this).x);
+        assert(available_rect.size.y >= api.MinimumSize(*this).y - api.Margin(*this).y);
 
-		api.SetHitRectangle(available_rect);
-		api.DrawBorder(available_rect, yui::DrawApi::BorderStyle::Solid, yui::DrawApi::RED);
-	}
-};
-
-
-class ScrollBar : public yui::VBox
-{
-  public:
-	ScrollBar()
-	{
-		SetClassId("ScrollBar");
-		SetStretch(false, true);
-
-		AddNewChild<yui::ButtonWithText>("<");
-		auto& centre = AddNewChild<yui::Button>();
-		AddNewChild<yui::ButtonWithText>(">");
-
-		centre.SetStretch(true, true);
-	}
-};
+        api.SetHitRectangle(available_rect);
+        api.DrawBorder(available_rect, yui::DrawApi::BorderStyle::Solid, yui::DrawApi::RED);
+    }
+};*/
 
 
 class MainContainer : public yui::VBox
 {
+  public:
+	yui::ScrollBar* m_scroll_a = nullptr;
+	yui::ScrollBar* m_scroll_b = nullptr;
+
 	yui::EventPropagation OnMouse(yui::EventApi&, yui::MouseGesture gesture, yui::Vector, uint32_t& cookie,
 	                              const yui::Widget&) override
 	{
@@ -213,6 +206,12 @@ class MainContainer : public yui::VBox
 	                                const yui::Widget& target) override
 	{
 		printf("Received scroll cookie %b, %i\n", cookie, api.ScrollFactor(target).y);
+
+		if (m_scroll_a != nullptr)
+			m_scroll_a->SetScrollFactor(api.ScrollFactor(target));
+		if (m_scroll_b != nullptr)
+			m_scroll_b->SetScrollFactor(api.ScrollFactor(target));
+
 		return yui::ScrollPropagation::StopIt;
 	}
 };
@@ -243,13 +242,13 @@ void UiFrontend::CreateUi(yui::Frame& root)
 	main_area.SetStretch(true, true);
 
 #ifndef NDEBUG
-	main_area.AddNewChild<ScrollBar>(); // To the left, for debugging purposes, it
-	                                    // should expose ScrollFrame's corner cases
+	main_container.m_scroll_a = &main_area.AddNewChild<yui::ScrollBar>(); // To the left, for debugging purposes, it
+	                                                                      // should expose ScrollFrame's corner cases
 #endif
 
-	auto& scroll_frame = main_area.AddNewChild<ScrollFrame>();
+	// auto& scroll_frame = main_area.AddNewChild<ScrollFrame>();
 	{
-		auto& scroll_area = scroll_frame.SetNewChild<yui::HBox>(true, yui::HBox::WrapStyle::Justify);
+		auto& scroll_area = main_area.AddNewChild<yui::HBox>(true, yui::HBox::WrapStyle::Justify);
 		scroll_area.SetStretch(true, true);
 		scroll_area.SetScroll(false, true);
 		scroll_area.SetCookie(COOKIE_SCROLL_AREA);
@@ -258,7 +257,7 @@ void UiFrontend::CreateUi(yui::Frame& root)
 		scroll_area.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Snare Drum").SetCookie(COOKIE_SD);
 
 #ifndef NDEBUG
-		scroll_area.AddNewChild<yuika::ButtonWithText>(":)").SetClassId("LargeMarginTest");
+		scroll_area.AddNewChild<yui::ButtonWithText>(":)").SetClassId("LargeMarginTest");
 #endif
 
 		scroll_area.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Hat Closed").SetCookie(COOKIE_HC);
@@ -269,12 +268,13 @@ void UiFrontend::CreateUi(yui::Frame& root)
 		scroll_area.AddNewChild<TileFrame>().SetNewChild<AboutTile>();
 	}
 
-	main_area.AddNewChild<ScrollBar>(); // And again
+	main_container.m_scroll_b = &main_area.AddNewChild<yui::ScrollBar>(); // And again
 
 	// I cannot think on a purpose for a status bar, so far it only
 	// helps on debuging the layout
 #ifndef NDEBUG
 	main_container.AddNewChild<yui::ButtonWithText>("[status bar]").SetStretch(true, false);
+	main_container.AddNewChild<yui::ScrollBar>(yui::Box::Direction::Horizontal); // And again again
 #endif
 
 #ifndef NDEBUG

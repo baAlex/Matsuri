@@ -83,10 +83,10 @@ SDL_AppResult SDL_AppInit(void** app_raw, int, char**)
 	}
 
 #ifndef NDEBUG
-	app->window_size.x = 800;
-	app->window_size.y = 600;
-#else
 	app->window_size.x = 640;
+	app->window_size.y = 480;
+#else
+	app->window_size.x = 480;
 	app->window_size.y = 480;
 #endif
 

@@ -729,7 +729,7 @@ static bool sPluginInitialise(const clap_plugin* plugin_)
 	}
 
 	std::atomic_init(&plugin->ui_window_width, 640);
-	std::atomic_init(&plugin->ui_window_height, 450);
+	std::atomic_init(&plugin->ui_window_height, 480);
 
 #if (MATSURI_UI == MATSURI_UI_X11)
 	plugin->posix_fd = reinterpret_cast<const clap_host_posix_fd_support_t*>(

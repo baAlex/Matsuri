@@ -58,7 +58,7 @@ class yuika::ScreenFriend
 			if (widget.GetClassId() == "Text")
 				return {18, 18};
 			if (widget.GetClassId() == "TileFrame")
-				return {16, 16};
+				return {24, 24};
 			if (widget.GetClassId() == "Button")
 				return {8, 8};
 			if (widget.GetClassId() == "ButtonWithText")
@@ -728,8 +728,7 @@ yuika::Vector yuika::Widget::OnLayout(LayoutApi& api, Metric m, Vector available
 	{
 	case Metric::SizeOn:
 	{
-		Vector ret = {};
-		ret = api.MinimumSize(*this);
+		Vector ret = api.MinimumSize(*this);
 		ret.x = (GetStretchX() == true && available_size.x > ret.x) ? available_size.x : ret.x;
 		ret.y = (GetStretchY() == true && available_size.y > ret.y) ? available_size.y : ret.y;
 		return ret;
@@ -1158,12 +1157,10 @@ yuika::Vector yuika::Box::OnLayout(LayoutApi& api, Metric m, Vector available_si
 
 		return ret;
 	}
-
 	case Metric::SizeOn:
 	{
 		return Widget::OnLayout(api, m, available_size);
 	}
-
 	case Metric::ScrollFactor:
 	{
 		Vector ret = {};
@@ -1213,7 +1210,9 @@ yuika::ScrollPropagation yuika::Box::OnScroll(EventApi&, Vector amount, uint32_t
 		{
 			Scroll({0, -48}); // TODO, ask the OS (good luck with Linux)
 			SetValidation(Widget::Validation::Draw, false);
-			return ScrollPropagation::WeConsumedIt;
+			return ScrollPropagation::WeConsumedIt; // FIXME, I'm not checking if Scroll()
+			                                        // did anything at all. In such case
+			                                        // we shouldn't report it as consumed
 		}
 		else if (amount.y * 48 < 0)
 		{
@@ -1378,4 +1377,120 @@ yuika::ButtonWithText::ButtonWithText(const std::string& text, Style style, Even
 {
 	SetNewChild<Text>(text);
 	SetClassId("ButtonWithText");
+}
+
+
+// ############################
+
+
+class ScrollBarCentre : public yuika::Widget
+{
+	// https://learn.microsoft.com/en-us/windows/win32/controls/about-scroll-bars
+
+	std::unique_ptr<yuika::ButtonWithText> m_thumb;
+	yuika::Box::Direction m_direction;
+	int m_factor;
+
+  public:
+	ScrollBarCentre(yuika::Box::Direction direction)
+	{
+		SetClassId("ScrollBarCentre");
+
+		switch (direction)
+		{
+		case yuika::Box::Direction::Horizontal:
+			m_thumb = std::make_unique<yuika::ButtonWithText>("-");
+			m_thumb->SetStretch(false, true);
+			break;
+		case yuika::Box::Direction::Vertical:
+			m_thumb = std::make_unique<yuika::ButtonWithText>("|");
+			m_thumb->SetStretch(true, false);
+			break;
+		}
+
+		m_thumb->SetClassId("ScrollBarThumb");
+
+		m_factor = 0;
+		m_direction = direction;
+		SetStretch(true, true);
+	}
+
+	yuika::Vector OnLayout(yuika::LayoutApi& api, Metric m, yuika::Vector available_size) const override
+	{
+		switch (m)
+		{
+		case Metric::MinimumSize: return api.MinimumSize(*m_thumb);
+		case Metric::SizeOn: return Widget::OnLayout(api, m, available_size);
+		case Metric::ScrollFactor: return {};
+		}
+	}
+
+	size_t GetChildrenNo() const override
+	{
+		return 1;
+	}
+
+	yuika::Widget::ChildInLayout GetChildInLayout(yuika::LayoutApi& api, size_t, yuika::Vector available_size,
+	                                              yuika::Vector) const override
+	{
+		yuika::Vector pos = {};
+
+		switch (m_direction)
+		{
+		case yuika::Box::Direction::Horizontal:
+			pos.x = ((available_size.x - api.MinimumSize(*m_thumb).x) * m_factor) / 100;
+			break;
+		case yuika::Box::Direction::Vertical:
+			pos.y = ((available_size.y - api.MinimumSize(*m_thumb).y) * m_factor) / 100;
+			break;
+		}
+
+		return {*m_thumb, pos, api.SizeOn(*m_thumb, available_size), {}};
+	}
+
+	yuika::Widget& GetChild(size_t) const override
+	{
+		return *m_thumb;
+	}
+
+	void OnDraw(yuika::DrawApi& api, yuika::Rect available_rect) override
+	{
+		assert(available_rect.size.x >= api.MinimumSize(*this).x - api.Margin(*this).x);
+		assert(available_rect.size.y >= api.MinimumSize(*this).y - api.Margin(*this).y);
+
+		api.SetHitRectangle(available_rect);
+		api.DrawRectangle(available_rect, yuika::DrawApi::SCROLL_BAR_BACKGROUND);
+	}
+
+	void SetScrollFactor(yuika::Vector factor)
+	{
+		switch (m_direction)
+		{
+		case yuika::Box::Direction::Horizontal: m_factor = factor.x; break;
+		case yuika::Box::Direction::Vertical: m_factor = factor.y; break;
+		}
+
+		m_factor = std::min(std::max(m_factor, 0), 100);
+		SetValidation(Validation::Draw, false); // TODO, check if actually changes
+	}
+};
+
+yuika::ScrollBar::ScrollBar(Direction direction) : yuika::Box(direction)
+{
+	SetClassId("ScrollBar");
+
+	AddNewChild<ButtonWithText>("<").SetClassId("ScrollBarButton");
+	AddNewChild<ScrollBarCentre>(direction);
+	AddNewChild<ButtonWithText>(">").SetClassId("ScrollBarButton");
+
+	switch (direction)
+	{
+	case yuika::Box::Direction::Horizontal: SetStretch(true, false); break;
+	case yuika::Box::Direction::Vertical: SetStretch(false, true); break;
+	}
+}
+
+void yuika::ScrollBar::SetScrollFactor(yuika::Vector factor)
+{
+	dynamic_cast<ScrollBarCentre&>(GetChild(1)).SetScrollFactor(factor);
 }

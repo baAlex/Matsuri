@@ -152,6 +152,7 @@ class DrawApi : public virtual LayoutApi
 	static constexpr Colour BEVEL_LIGHT = WHITE;
 	static constexpr Colour BUTTON_BACKGROUND = 0xFFD4D0C8; // Windows 2000
 	static constexpr Colour SCROLL_AREA_BACKGROUND = BEVEL_MID;
+	static constexpr Colour SCROLL_BAR_BACKGROUND = 0xEBE9E5;
 
 	virtual void SetHitRectangle(Rect rect) = 0;
 	virtual void DrawRectangle(Rect rect, Colour colour) = 0;
@@ -441,6 +442,14 @@ class ButtonWithText : public Button
   public:
 	ButtonWithText(const std::string& text, Style style = Style::Normal,
 	               EventPropagation default_propagation = EventPropagation::TakePlaceAsTarget);
+};
+
+
+class ScrollBar : public Box
+{
+  public:
+	ScrollBar(Direction direction = Box::Direction::Vertical);
+	void SetScrollFactor(yuika::Vector factor);
 };
 
 
