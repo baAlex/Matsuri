@@ -93,33 +93,54 @@ struct Rect
 	}
 };
 
-enum class MouseGesture : uint8_t
-{
-	Press,   // Primary button, triggers if cursor is on top of widget
-	Release, // Primary button, triggers only if widget was previously
-	         // pressed, it does it regardless of where cursor is
-
-	Click, // Similar to release, except it checks if cursor is over widget
-
-	Enters, // Enters the widget
-	Leaves, // Guess it
-};
+class Widget;
 
 enum class EventPropagation : uint8_t
 {
 	KeepPassingIt,
-	TakePlaceAsTarget,
+	TakePlaceAsAttendant,
 	StopIt,
 };
 
-enum class ScrollPropagation : uint8_t
+struct Event
 {
-	KeepPassingIt,
-	WeConsumedIt,
-	StopIt,
-};
+	enum class Type : uint8_t
+	{
+		Scroll, // Not necessarily made by mouse scroll
 
-class Widget;
+		MousePress,   // Primary button, triggers if cursor is on top of widget
+		MouseRelease, // Primary button, triggers only if widget was previously
+		              // pressed, it does it regardless of where cursor is
+
+		MouseClick, // Similar to release, except it checks if cursor is over widget
+
+		MouseEnters, // Enters the widget
+		MouseLeaves, // Guess it
+	};
+
+	struct Scroll // Type::Scroll
+	{
+		Vector amount; // Amount to apply/applied
+
+		Vector position;     // Should have been set by 'attended_by'
+		Vector content_size; // Should have been set by 'attended_by'
+		Vector view_size;    // Should have been set by 'attended_by'
+	};
+
+	struct Mouse // Type::MouseX
+	{
+		Vector cursor_position;
+	};
+
+	uint32_t cookie; // Target's cookie set by Screen and EventApi::BubbleEvent
+	Type type;
+
+	union
+	{
+		Scroll scroll;
+		Mouse mouse;
+	};
+};
 
 class LayoutApi
 {
@@ -128,14 +149,16 @@ class LayoutApi
 	virtual Vector Margin(const Widget&) = 0;
 	virtual Vector MinimumSize(const Widget&) = 0;
 	virtual Vector SizeOn(const Widget&, Vector available_size) = 0;
-	virtual Vector ScrollFactor(const Widget&) = 0;
 };
 
 class EventApi : public virtual LayoutApi
 {
+  public:
+	virtual void BubbleEvent(Event&) = 0;
+	virtual void BubbleAttendedEvent(Event&, Widget* attended_by) = 0;
 };
 
-class DrawApi : public virtual LayoutApi
+class DrawApi : public virtual EventApi
 {
   public:
 	using Colour = uint32_t;
@@ -228,15 +251,12 @@ class Widget
 	enum class Metric
 	{
 		MinimumSize,
-		SizeOn,
-		ScrollFactor
+		SizeOn
 	};
 
-	virtual Vector OnLayout(LayoutApi& api, Metric, Vector) const;
+	virtual Vector OnMetric(LayoutApi& api, Metric, Vector) const;
 	virtual void OnDraw(DrawApi& api, Rect available_rect);
-	virtual EventPropagation OnMouse(EventApi& api, MouseGesture gesture, Vector cursor_pos, uint32_t& cookie,
-	                                 const Widget& target);
-	virtual ScrollPropagation OnScroll(EventApi& api, Vector amount, uint32_t&, const Widget&);
+	virtual EventPropagation OnEventBubbling(EventApi& api, Event&, const Widget& target, const Widget* attended_by);
 
 	virtual Widget& SetStretch(bool x, bool y);
 	virtual bool GetStretchX() const;
@@ -290,7 +310,7 @@ class Frame : public Widget // Widget with one children
 
 	Widget& GetChild(size_t no) const override;
 	ChildInLayout GetChildInLayout(LayoutApi& api, size_t no, Vector available_size, Vector position) const override;
-	Vector OnLayout(LayoutApi& api, Metric, Vector) const override;
+	Vector OnMetric(LayoutApi& api, Metric, Vector) const override;
 
   protected:
 	std::unique_ptr<Widget> m_content;
@@ -325,9 +345,9 @@ class Box : public Container
 
 	Box(Direction direction, bool wrap = false, WrapStyle wrap_style = WrapStyle::Normal);
 
-	void SetScroll(bool x, bool y);
-	bool GetScrollX() const;
-	bool GetScrollY() const;
+	void SetScrollable(bool x, bool y);
+	bool GetScrollableX() const;
+	bool GetScrollableY() const;
 
 	size_t GetChildrenNo() const override;
 	Widget& AddChild(std::unique_ptr<Widget> widget) override;
@@ -342,9 +362,9 @@ class Box : public Container
 
 	Widget& GetChild(size_t no) const override;
 	ChildInLayout GetChildInLayout(LayoutApi& api, size_t no, Vector available_size, Vector position) const override;
-	Vector OnLayout(LayoutApi& api, Metric, Vector) const override;
+	Vector OnMetric(LayoutApi& api, Metric, Vector) const override;
 	void OnDraw(DrawApi& api, Rect available_rect) override;
-	ScrollPropagation OnScroll(EventApi&, Vector, uint32_t&, const Widget&) override;
+	EventPropagation OnEventBubbling(EventApi&, Event&, const Widget&, const Widget*) override;
 
   protected:
 	friend BoxFriend; // :)
@@ -373,11 +393,11 @@ class Box : public Container
 
 	Rect m_available_rect;
 	Vector m_content_size;
-	Vector m_scroll; // Use Scroll() to change it
+	Vector m_scroll_position; // Use ScrollBy() to change it
 
   private:
 	void ResizeLayout(DrawApi& api);
-	void Scroll(Vector);
+	bool ScrollBy(Vector);
 };
 
 
@@ -399,7 +419,7 @@ class Text : public Widget
   public:
 	Text(std::string text);
 	void OnDraw(DrawApi& api, Rect available_rect) override;
-	Vector OnLayout(LayoutApi& api, Metric, Vector) const override;
+	Vector OnMetric(LayoutApi& api, Metric, Vector) const override;
 
   private:
 	std::string m_text;
@@ -422,11 +442,11 @@ class Button : public Frame
 		Pressed
 	};
 
-	Button(Style style = Style::Normal, EventPropagation default_propagation = EventPropagation::TakePlaceAsTarget);
+	Button(Style style = Style::Normal, EventPropagation default_propagation = EventPropagation::TakePlaceAsAttendant);
 	Widget::ChildInLayout GetChildInLayout(LayoutApi& api, size_t, Vector available_size,
 	                                       Vector position) const override;
 	void OnDraw(DrawApi& api, Rect available_rect) override;
-	EventPropagation OnMouse(EventApi&, MouseGesture gesture, Vector, uint32_t&, const Widget& target) override;
+	EventPropagation OnEventBubbling(EventApi&, Event&, const Widget&, const Widget*) override;
 
   protected:
 	Style m_style;
@@ -441,7 +461,7 @@ class ButtonWithText : public Button
 {
   public:
 	ButtonWithText(const std::string& text, Style style = Style::Normal,
-	               EventPropagation default_propagation = EventPropagation::TakePlaceAsTarget);
+	               EventPropagation default_propagation = EventPropagation::TakePlaceAsAttendant);
 };
 
 
@@ -449,7 +469,7 @@ class ScrollBar : public Box
 {
   public:
 	ScrollBar(Direction direction = Box::Direction::Vertical);
-	void SetScrollFactor(yuika::Vector factor);
+	void SetScroll(Event::Scroll);
 };
 
 
@@ -532,8 +552,7 @@ class Screen
 	bool m_layout_valid;
 
 	void CreateMiniTree();
-	void MouseBubble(MouseGesture, Vector, MiniTreeEntry* target);
-	void ScrollBubble(Vector, MiniTreeEntry* target);
+	void BubbleEvent(const Event&, MiniTreeEntry* target, Widget* attended_by = nullptr);
 };
 
 } // namespace yuika

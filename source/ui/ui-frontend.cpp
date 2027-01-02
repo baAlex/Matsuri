@@ -88,10 +88,9 @@ class VoiceTile : public yui::HBox
 		}
 	}
 
-	yui::EventPropagation OnMouse(yui::EventApi&, yui::MouseGesture, yui::Vector, uint32_t& cookie,
-	                              const yui::Widget&) override
+	yui::EventPropagation OnEventBubbling(yui::EventApi&, yui::Event& e, const Widget&, const Widget*) override
 	{
-		cookie |= GetCookie(); // Append our cookie
+		e.cookie |= GetCookie(); // Append our cookie
 		return yui::EventPropagation::KeepPassingIt;
 	}
 };
@@ -118,13 +117,12 @@ class TileFrame : public yui::Frame // Just decoration
 		SetClassId("TileFrame");
 	}
 
-	yui::Vector OnLayout(yui::LayoutApi& api, Metric m, yui::Vector available_size) const override
+	yui::Vector OnMetric(yui::LayoutApi& api, Metric m, yui::Vector available_size) const override
 	{
 		switch (m)
 		{
 		case Metric::MinimumSize: return (m_content != nullptr) ? api.MinimumSize(*m_content) + PADDING : yui::Vector{};
-		case Metric::SizeOn: return Frame::OnLayout(api, m, available_size);
-		case Metric::ScrollFactor: return {};
+		case Metric::SizeOn: return Frame::OnMetric(api, m, available_size);
 		}
 	}
 
@@ -161,13 +159,12 @@ class TileFrame : public yui::Frame // Just decoration
         SetStretch(true, true);
     }
 
-    yui::Vector OnLayout(yui::LayoutApi& api, Metric m, yui::Vector available_size) const override
+    yui::Vector OnMetric(yui::LayoutApi& api, Metric m, yui::Vector available_size) const override
     {
         switch (m)
         {
         case Metric::MinimumSize: return yui::Vector{PADDING, PADDING}; // Ignore child size
-        case Metric::SizeOn: return yui::Frame::OnLayout(api, m, available_size);
-        case Metric::ScrollFactor: return {};
+        case Metric::SizeOn: return yui::Frame::OnMetric(api, m, available_size);
         }
     }
 
@@ -193,26 +190,40 @@ class MainContainer : public yui::VBox
 	yui::ScrollBar* m_scroll_a = nullptr;
 	yui::ScrollBar* m_scroll_b = nullptr;
 
-	yui::EventPropagation OnMouse(yui::EventApi&, yui::MouseGesture gesture, yui::Vector, uint32_t& cookie,
-	                              const yui::Widget&) override
+	yui::EventPropagation OnEventBubbling(yui::EventApi&, yui::Event& e, const yui::Widget&,
+	                                      const Widget* attended_by) override
 	{
-		if (cookie != 0 && gesture == yui::MouseGesture::Press)
-			printf("Received cookie %b\n", cookie); // TODO, do proper decoding, check for zero is good enough for now
+		switch (e.type)
+		{
+		case yui::Event::Type::MousePress:
+		case yui::Event::Type::MouseRelease:
+		case yui::Event::Type::MouseEnters:
+		case yui::Event::Type::MouseLeaves: return yui::EventPropagation::KeepPassingIt;
+		default: break;
+		}
 
-		return yui::EventPropagation::StopIt; // No more bubbling, thanks
-	}
+		printf("Received %s ", (attended_by != nullptr) ? "attended" : "unattended");
+		switch (e.type)
+		{
+		case yui::Event::Type::Scroll: printf("Scroll"); break;
+		case yui::Event::Type::MouseClick: printf("MouseClick"); break;
+		default: break;
+		}
+		printf(" event, cookie: %b\n", e.cookie);
 
-	yui::ScrollPropagation OnScroll(yui::EventApi& api, yui::Vector, uint32_t& cookie,
-	                                const yui::Widget& target) override
-	{
-		printf("Received scroll cookie %b, %i\n", cookie, api.ScrollFactor(target).y);
+		if (attended_by != nullptr && e.type == yui::Event::Type::Scroll && e.cookie == COOKIE_SCROLL_AREA)
+		{
+			printf(" - Position: %i, %i, content size: %i, %i, view size: %i, %i\n", e.scroll.position.x,
+			       e.scroll.position.y, e.scroll.content_size.x, e.scroll.content_size.y, e.scroll.view_size.x,
+			       e.scroll.view_size.y);
 
-		if (m_scroll_a != nullptr)
-			m_scroll_a->SetScrollFactor(api.ScrollFactor(target));
-		if (m_scroll_b != nullptr)
-			m_scroll_b->SetScrollFactor(api.ScrollFactor(target));
+			if (m_scroll_a != nullptr)
+				m_scroll_a->SetScroll(e.scroll);
+			if (m_scroll_b != nullptr)
+				m_scroll_b->SetScroll(e.scroll);
+		}
 
-		return yui::ScrollPropagation::StopIt;
+		return yui::EventPropagation::StopIt;
 	}
 };
 
@@ -250,7 +261,7 @@ void UiFrontend::CreateUi(yui::Frame& root)
 	{
 		auto& scroll_area = main_area.AddNewChild<yui::HBox>(true, yui::HBox::WrapStyle::Justify);
 		scroll_area.SetStretch(true, true);
-		scroll_area.SetScroll(false, true);
+		scroll_area.SetScrollable(false, true);
 		scroll_area.SetCookie(COOKIE_SCROLL_AREA);
 
 		scroll_area.AddNewChild<TileFrame>().SetNewChild<VoiceTile>("Bass Drum").SetCookie(COOKIE_BD);

@@ -34,6 +34,7 @@ class yuika::ScreenFriend
 	{
 	  public:
 		Screen* fwend;
+		Screen::MiniTreeEntry* mini;
 
 		Vector TextSize(const char* text) override
 		{
@@ -77,21 +78,24 @@ class yuika::ScreenFriend
 
 		Vector SizeOn(const Widget& widget, Vector available_size) override
 		{
-			return widget.OnLayout(*this, Widget::Metric::SizeOn, available_size);
-		}
-
-		Vector ScrollFactor(const Widget& widget) override
-		{
-			return widget.OnLayout(*this, Widget::Metric::ScrollFactor, {});
+			return widget.OnMetric(*this, Widget::Metric::SizeOn, available_size);
 		}
 	};
 
-	class EventApiImplementation final : public LayoutApiImplementation, public EventApi
+	class EventApiImplementation : public LayoutApiImplementation, public virtual EventApi
 	{
 	  public:
+		void BubbleEvent(Event& e) override
+		{
+			fwend->BubbleEvent(e, mini);
+		}
+		void BubbleAttendedEvent(Event& e, Widget* attended_by) override
+		{
+			fwend->BubbleEvent(e, mini, attended_by);
+		}
 	};
 
-	class DrawApiImplementation final : public LayoutApiImplementation, public DrawApi
+	class DrawApiImplementation final : public EventApiImplementation, public virtual DrawApi
 	{
 	  public:
 		struct Rect hit_rect;
@@ -168,6 +172,7 @@ class yuika::ScreenFriend
 			// Draw widget
 			api.hit_rect = {};
 			api.fwend->m_clip = stack_entry.clip_rect;
+			api.mini = stack_entry.mini;
 			stack_entry.widget->OnDraw(api, stack_entry.available_draw_rect);
 			stack_entry.widget->SetValidation(Widget::Validation::Draw, true);
 
@@ -369,7 +374,7 @@ void yuika::Screen::CreateMiniTree()
 
 yuika::Rect yuika::Screen::Draw(Vector size, uint32_t* out)
 {
-	ScreenFriend::DrawApiImplementation draw_api;
+	ScreenFriend::DrawApiImplementation draw_api = {};
 	draw_api.fwend = this;
 	m_clip = {};
 	m_clip.size = size;
@@ -380,7 +385,7 @@ yuika::Rect yuika::Screen::Draw(Vector size, uint32_t* out)
 		m_layout_valid = true;
 		CreateMiniTree();
 
-		// Call OnLayout(), in reverse starting from deepest childs, leafs.
+		// Call OnMetric(), in reverse starting from deepest childs, leafs.
 		// The idea is to widgets use this opportunity to update their size,
 		// and sizes depend on the size of their child, and the childs of
 		// these childs. The idea of doing it in reverse is to avoid recursion.
@@ -388,8 +393,9 @@ yuika::Rect yuika::Screen::Draw(Vector size, uint32_t* out)
 		{
 			if (m->widget->GetValidation(Widget::Validation::Layout) == false)
 			{
+				draw_api.mini = m;
 				m->widget->_m_super_secret_minimum_size =
-				    m->widget->OnLayout(draw_api, Widget::Metric::MinimumSize, {});
+				    m->widget->OnMetric(draw_api, Widget::Metric::MinimumSize, {});
 				m->widget->SetValidation(Widget::Validation::Layout, true);
 			}
 		}
@@ -398,7 +404,8 @@ yuika::Rect yuika::Screen::Draw(Vector size, uint32_t* out)
 	// Do a full draw?
 	if (m_size.x != size.x || m_size.y != size.y || DRAW_LIKE_CRAZY == true)
 	{
-		m_draw_valid = true;
+		m_draw_valid = true; // Before actual drawing!, widgets can invalidate
+		                     // other widgets during draw
 		m_size = size;
 		m_out = out;
 
@@ -408,14 +415,16 @@ yuika::Rect yuika::Screen::Draw(Vector size, uint32_t* out)
 		ScreenFriend::DrawWidget(draw_api, m_root, m_mini_tree, Rect{{}, m_size}, Rect{{}, m_size});
 		NewColourConversion(out, m_size, m_masks, m_size.x);
 
-		// Done!
-		return {{0, 0}, m_size};
+		if (m_draw_valid == true) // If not, we fall into a partial draw
+			return {{0, 0}, m_size};
 	}
 
 	// Partial draw?
+	int i = 0;
 	if (m_draw_valid == false)
 	{
-		m_draw_valid = true;
+	again:
+		m_draw_valid = true; // Same as above
 		Rect changed_rect = Rect::Inverse();
 
 		for (MiniTreeEntry* i = m_mini_tree; i < m_mini_tree + m_mini_tree_len; i += 1)
@@ -433,7 +442,11 @@ yuika::Rect yuika::Screen::Draw(Vector size, uint32_t* out)
 			                    i->clip_rect.size, m_masks, m_size.x);
 		}
 
+		if (m_draw_valid == false && i++ < 2)
+			goto again;
+
 		// Done!
+		m_draw_valid = true; // Regardless of 'i'
 		return changed_rect;
 	}
 
@@ -442,62 +455,33 @@ yuika::Rect yuika::Screen::Draw(Vector size, uint32_t* out)
 }
 
 
-void yuika::Screen::MouseBubble(MouseGesture gesture, Vector cursor_pos, MiniTreeEntry* target)
+void yuika::Screen::BubbleEvent(const yuika::Event& event_reference, MiniTreeEntry* target, Widget* attended_by)
 {
-	ScreenFriend::EventApiImplementation event_api;
+	ScreenFriend::EventApiImplementation event_api = {};
 	event_api.fwend = this;
 
 	// We do bubbling here
 	// https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Scripting/Event_bubbling
 
+	Event event = event_reference; // Copy it :)
+
 	Widget* target_widget = target->widget;
-	uint32_t cookie = target_widget->GetCookie();
+	event.cookie = target_widget->GetCookie();
 
-	for (MiniTreeEntry* i = target; i != nullptr; i = i->parent)
+	for (MiniTreeEntry* m = target; m != nullptr; m = m->parent)
 	{
-		const auto propagation = i->widget->OnMouse(event_api, gesture, cursor_pos, cookie, *target_widget);
+		event_api.mini = m;
+		const auto propagation = m->widget->OnEventBubbling(event_api, event, *target_widget, attended_by);
 
-		if (i->widget->GetValidation(Widget::Validation::Draw) == false)
+		if (m->widget->GetValidation(Widget::Validation::Draw) == false)
 			m_draw_valid = false;
-		if (i->widget->GetValidation(Widget::Validation::Layout) == false)
+		if (m->widget->GetValidation(Widget::Validation::Layout) == false)
 			m_layout_valid = false;
 
 		if (propagation == EventPropagation::StopIt)
 			break;
-		else if (propagation == EventPropagation::TakePlaceAsTarget)
-		{
-			target_widget = i->widget;
-			cookie = i->widget->GetCookie();
-		}
-	}
-}
-
-void yuika::Screen::ScrollBubble(Vector amount, MiniTreeEntry* target)
-{
-	ScreenFriend::EventApiImplementation event_api;
-	event_api.fwend = this;
-
-	Widget* target_widget = target->widget;
-	uint32_t cookie = target_widget->GetCookie();
-
-	for (MiniTreeEntry* i = target; i != nullptr; i = i->parent)
-	{
-		// printf("%s\n", i->widget->GetClassId().c_str());
-		const auto propagation = i->widget->OnScroll(event_api, amount, cookie, *target_widget);
-
-		if (i->widget->GetValidation(Widget::Validation::Draw) == false)
-			m_draw_valid = false;
-		if (i->widget->GetValidation(Widget::Validation::Layout) == false)
-			m_layout_valid = false;
-
-		if (propagation == ScrollPropagation::StopIt)
-			break;
-		else if (propagation == ScrollPropagation::WeConsumedIt)
-		{
-			target_widget = i->widget;
-			amount = {};
-			cookie = i->widget->GetCookie();
-		}
+		else if (propagation == EventPropagation::TakePlaceAsAttendant)
+			attended_by = m->widget;
 	}
 }
 
@@ -525,7 +509,12 @@ void yuika::Screen::MousePress(Vector cursor_pos)
 
 	// Press event
 	target->pressed_as_target = true;
-	MouseBubble(MouseGesture::Press, cursor_pos, target);
+	{
+		Event e = {};
+		e.type = Event::Type::MousePress;
+		e.mouse.cursor_position = cursor_pos;
+		BubbleEvent(e, target);
+	}
 }
 
 void yuika::Screen::MouseRelease(Vector cursor_pos)
@@ -537,7 +526,12 @@ void yuika::Screen::MouseRelease(Vector cursor_pos)
 		    true) // TODO, keep a list of what was pressed, to avoid iterate the entire thing
 		{
 			target->pressed_as_target = false;
-			MouseBubble(MouseGesture::Release, cursor_pos, target);
+			{
+				Event e = {};
+				e.type = Event::Type::MouseRelease;
+				e.mouse.cursor_position = cursor_pos;
+				BubbleEvent(e, target);
+			}
 		}
 
 		// Click event
@@ -545,7 +539,12 @@ void yuika::Screen::MouseRelease(Vector cursor_pos)
 		{
 			target->pressed_indirectly = false;
 			if (target->hit_rect.IsPointInside(cursor_pos) == true)
-				MouseBubble(MouseGesture::Click, cursor_pos, target);
+			{
+				Event e = {};
+				e.type = Event::Type::MouseClick;
+				e.mouse.cursor_position = cursor_pos;
+				BubbleEvent(e, target);
+			}
 		}
 	}
 }
@@ -558,7 +557,12 @@ void yuika::Screen::MouseMoves(Vector cursor_pos)
 		if (target->cursor_inside == true && target->hit_rect.IsPointInside(cursor_pos) == false)
 		{
 			target->cursor_inside = false;
-			MouseBubble(MouseGesture::Leaves, cursor_pos, target);
+			{
+				Event e = {};
+				e.type = Event::Type::MouseLeaves;
+				e.mouse.cursor_position = cursor_pos;
+				BubbleEvent(e, target);
+			}
 		}
 	}
 
@@ -572,7 +576,12 @@ void yuika::Screen::MouseMoves(Vector cursor_pos)
 		if (target->cursor_inside == false)
 		{
 			target->cursor_inside = true;
-			MouseBubble(MouseGesture::Enters, cursor_pos, target);
+			{
+				Event e = {};
+				e.type = Event::Type::MouseEnters;
+				e.mouse.cursor_position = cursor_pos;
+				BubbleEvent(e, target);
+			}
 		}
 
 		// Iterate children
@@ -613,7 +622,12 @@ void yuika::Screen::MouseScroll(Vector cursor_pos, Vector amount)
 	}
 
 	// Scroll event
-	ScrollBubble(amount, target);
+	{
+		Event e = {};
+		e.type = Event::Type::Scroll;
+		e.scroll.amount = amount;
+		BubbleEvent(e, target);
+	}
 }
 
 
@@ -712,17 +726,12 @@ void yuika::Widget::OnDraw(DrawApi& api, Rect available_rect)
 	api.SetHitRectangle({available_rect.pos, api.SizeOn(*this, available_rect.size)});
 }
 
-yuika::EventPropagation yuika::Widget::OnMouse(EventApi&, MouseGesture, Vector, uint32_t&, const Widget&)
+yuika::EventPropagation yuika::Widget::OnEventBubbling(EventApi&, Event&, const Widget&, const Widget*)
 {
 	return EventPropagation::KeepPassingIt;
 }
 
-yuika::ScrollPropagation yuika::Widget::OnScroll(EventApi&, Vector, uint32_t&, const Widget&)
-{
-	return ScrollPropagation::KeepPassingIt;
-}
-
-yuika::Vector yuika::Widget::OnLayout(LayoutApi& api, Metric m, Vector available_size) const
+yuika::Vector yuika::Widget::OnMetric(LayoutApi& api, Metric m, Vector available_size) const
 {
 	switch (m)
 	{
@@ -733,8 +742,7 @@ yuika::Vector yuika::Widget::OnLayout(LayoutApi& api, Metric m, Vector available
 		ret.y = (GetStretchY() == true && available_size.y > ret.y) ? available_size.y : ret.y;
 		return ret;
 	}
-	case Metric::MinimumSize:
-	case Metric::ScrollFactor: return {};
+	case Metric::MinimumSize: return {};
 	}
 }
 
@@ -791,13 +799,12 @@ yuika::Widget& yuika::Frame::GetChild(size_t) const
 	return *m_content;
 }
 
-yuika::Vector yuika::Frame::OnLayout(LayoutApi& api, Metric m, Vector available_size) const
+yuika::Vector yuika::Frame::OnMetric(LayoutApi& api, Metric m, Vector available_size) const
 {
 	switch (m)
 	{
 	case Metric::MinimumSize: return (m_content != nullptr) ? api.MinimumSize(*m_content) : Vector{};
-	case Metric::SizeOn: return Widget::OnLayout(api, m, available_size);
-	case Metric::ScrollFactor: return {};
+	case Metric::SizeOn: return Widget::OnMetric(api, m, available_size);
 	}
 }
 
@@ -816,7 +823,7 @@ yuika::Box::Box(Direction direction, bool wrap, WrapStyle wrap_style) : Containe
 
 	m_available_rect = {};
 	m_content_size = {};
-	m_scroll = {};
+	m_scroll_position = {};
 
 	SetClassId("Box");
 }
@@ -916,7 +923,7 @@ class yuika::BoxFriend
 		break;
 		}
 
-		return {*child_entry.widget, {-fwend.m_scroll.x, -fwend.m_scroll.y}, child_size, next_offset};
+		return {*child_entry.widget, {-fwend.m_scroll_position.x, -fwend.m_scroll_position.y}, child_size, next_offset};
 	}
 };
 
@@ -949,7 +956,21 @@ void yuika::Box::OnDraw(DrawApi& api, Rect available_rect)
 	ResizeLayout(api); // This is a good place, OnDraw() always get called before any GetChildInLayout()
 
 	if (m_scrollable_x == true || m_scrollable_y == true)
-		Scroll({}); // Scrolling depends on latest 'available_rect', and it changed
+	{
+		ScrollBy({}); // Scrolling depends on latest 'available_rect', and it changed
+
+		// Tell our parents the news
+		{
+			Event event = {};
+
+			event.type = Event::Type::Scroll;
+			event.scroll.position = m_scroll_position;
+			event.scroll.content_size = m_content_size;
+			event.scroll.view_size = m_available_rect.size;
+
+			api.BubbleAttendedEvent(event, this);
+		}
+	}
 }
 
 void yuika::Box::ResizeLayout(DrawApi& api)
@@ -1098,7 +1119,7 @@ void yuika::Box::ResizeLayout(DrawApi& api)
 		std::swap(m_content_size.x, m_content_size.y);
 }
 
-yuika::Vector yuika::Box::OnLayout(LayoutApi& api, Metric m, Vector available_size) const
+yuika::Vector yuika::Box::OnMetric(LayoutApi& api, Metric m, Vector available_size) const
 {
 	switch (m)
 	{
@@ -1159,18 +1180,7 @@ yuika::Vector yuika::Box::OnLayout(LayoutApi& api, Metric m, Vector available_si
 	}
 	case Metric::SizeOn:
 	{
-		return Widget::OnLayout(api, m, available_size);
-	}
-	case Metric::ScrollFactor:
-	{
-		Vector ret = {};
-
-		if (m_content_size.x > m_available_rect.size.x)
-			ret.x = (m_scroll.x * 100) / (m_content_size.x - m_available_rect.size.x);
-		if (m_content_size.y > m_available_rect.size.y)
-			ret.y = (m_scroll.y * 100) / (m_content_size.y - m_available_rect.size.y);
-
-		return ret;
+		return Widget::OnMetric(api, m, available_size);
 	}
 	}
 }
@@ -1186,59 +1196,70 @@ yuika::VBox::VBox(bool wrap, WrapStyle wrap_style) : Box(Direction::Vertical, wr
 }
 
 
-void yuika::Box::SetScroll(bool x, bool y)
+void yuika::Box::SetScrollable(bool x, bool y)
 {
 	m_scrollable_x = x;
 	m_scrollable_y = y;
 }
 
-bool yuika::Box::GetScrollX() const
+bool yuika::Box::GetScrollableX() const
 {
 	return m_scrollable_x;
 }
 
-bool yuika::Box::GetScrollY() const
+bool yuika::Box::GetScrollableY() const
 {
 	return m_scrollable_y;
 }
 
-yuika::ScrollPropagation yuika::Box::OnScroll(EventApi&, Vector amount, uint32_t&, const Widget&)
+yuika::EventPropagation yuika::Box::OnEventBubbling(EventApi&, Event& e, const Widget&, const Widget* attended_by)
 {
-	if (m_scrollable_y == true)
+	if (attended_by != nullptr) // We just care about unattended events
+		return EventPropagation::KeepPassingIt;
+
+	switch (e.type)
 	{
-		if (amount.y * 48 > 0)
+	case Event::Type::Scroll:
+		if (m_scrollable_y == true)
 		{
-			Scroll({0, -48}); // TODO, ask the OS (good luck with Linux)
-			SetValidation(Widget::Validation::Draw, false);
-			return ScrollPropagation::WeConsumedIt; // FIXME, I'm not checking if Scroll()
-			                                        // did anything at all. In such case
-			                                        // we shouldn't report it as consumed
+			const int SCROLL_SPEED = 48; // TODO, ask the OS (good luck with Linux)
+
+			if ((e.scroll.amount.y > 0 && ScrollBy({0, -SCROLL_SPEED}) == true) || //
+			    (e.scroll.amount.y < 0 && ScrollBy({0, SCROLL_SPEED}) == true))
+			{
+				// Tell our parents that we took care of this event
+				e.scroll.position = m_scroll_position;
+				e.scroll.content_size = m_content_size;
+				e.scroll.view_size = m_available_rect.size;
+				e.cookie = GetCookie();
+
+				SetValidation(Widget::Validation::Draw, false);
+				return EventPropagation::TakePlaceAsAttendant;
+			}
 		}
-		else if (amount.y * 48 < 0)
-		{
-			Scroll({0, 48});
-			SetValidation(Widget::Validation::Draw, false);
-			return ScrollPropagation::WeConsumedIt;
-		}
+		break;
+	default: break;
 	}
 
-	return ScrollPropagation::KeepPassingIt;
+	return EventPropagation::KeepPassingIt;
 }
 
-
-void yuika::Box::Scroll(Vector amount)
+bool yuika::Box::ScrollBy(Vector amount)
 {
-	m_scroll += amount;
+	const Vector prev = m_scroll_position;
+
+	m_scroll_position += amount;
 
 	if (m_available_rect.size.y < m_content_size.y)
-		m_scroll.y = std::min(std::max(m_scroll.y, 0), m_content_size.y - m_available_rect.size.y);
+		m_scroll_position.y = std::min(std::max(m_scroll_position.y, 0), m_content_size.y - m_available_rect.size.y);
 	else
-		m_scroll.y = 0;
-
+		m_scroll_position.y = 0;
 	if (m_available_rect.size.x < m_content_size.x)
-		m_scroll.x = std::min(std::max(m_scroll.x, 0), m_content_size.x - m_available_rect.size.x);
+		m_scroll_position.x = std::min(std::max(m_scroll_position.x, 0), m_content_size.x - m_available_rect.size.x);
 	else
-		m_scroll.x = 0;
+		m_scroll_position.x = 0;
+
+	return (prev.x != m_scroll_position.x || prev.y != m_scroll_position.y) ? true : false;
 }
 
 
@@ -1268,13 +1289,12 @@ void yuika::Text::OnDraw(DrawApi& api, Rect available_rect)
 	api.DrawText(available_rect.pos, DrawApi::BLACK, m_text.c_str());
 }
 
-yuika::Vector yuika::Text::OnLayout(LayoutApi& api, Metric m, Vector available_size) const
+yuika::Vector yuika::Text::OnMetric(LayoutApi& api, Metric m, Vector available_size) const
 {
 	switch (m)
 	{
 	case Metric::MinimumSize: return api.TextSize(m_text.c_str());
-	case Metric::SizeOn: return Widget::OnLayout(api, m, available_size);
-	case Metric::ScrollFactor: return {};
+	case Metric::SizeOn: return Widget::OnMetric(api, m, available_size);
 	}
 }
 
@@ -1319,24 +1339,28 @@ void yuika::Button::OnDraw(DrawApi& api, Rect available_rect)
 	}
 }
 
-yuika::EventPropagation yuika::Button::OnMouse(EventApi&, MouseGesture gesture, Vector, uint32_t&, const Widget& target)
+yuika::EventPropagation yuika::Button::OnEventBubbling(EventApi&, Event& e, const Widget& target,
+                                                       const Widget* attended_by)
 {
+	if (attended_by != nullptr) // We just care about unattended events
+		return EventPropagation::KeepPassingIt;
+
 	const State prev_state = m_state;
 
-	switch (gesture)
+	switch (e.type)
 	{
-	case yuika::MouseGesture::Press: m_pressed = true; break;
-	case yuika::MouseGesture::Release: m_pressed = false; break;
+	case yuika::Event::Type::MousePress: m_pressed = true; break;
+	case yuika::Event::Type::MouseRelease: m_pressed = false; break;
 
-	case yuika::MouseGesture::Enters:
+	case yuika::Event::Type::MouseEnters:
 		if (&target == this)
 			m_inside = true;
 		break;
-	case yuika::MouseGesture::Leaves:
+	case yuika::Event::Type::MouseLeaves:
 		if (&target == this)
 			m_inside = false;
 		break;
-
+	case yuika::Event::Type::Scroll: return EventPropagation::KeepPassingIt;
 	default: break;
 	}
 
@@ -1356,6 +1380,9 @@ yuika::EventPropagation yuika::Button::OnMouse(EventApi&, MouseGesture gesture, 
 
 	if (prev_state != m_state)
 		SetValidation(Widget::Validation::Draw, false);
+
+	if (m_default_propagation == EventPropagation::TakePlaceAsAttendant)
+		e.cookie = GetCookie();
 
 	return m_default_propagation;
 }
@@ -1415,13 +1442,12 @@ class ScrollBarCentre : public yuika::Widget
 		SetStretch(true, true);
 	}
 
-	yuika::Vector OnLayout(yuika::LayoutApi& api, Metric m, yuika::Vector available_size) const override
+	yuika::Vector OnMetric(yuika::LayoutApi& api, Metric m, yuika::Vector available_size) const override
 	{
 		switch (m)
 		{
 		case Metric::MinimumSize: return api.MinimumSize(*m_thumb);
-		case Metric::SizeOn: return Widget::OnLayout(api, m, available_size);
-		case Metric::ScrollFactor: return {};
+		case Metric::SizeOn: return Widget::OnMetric(api, m, available_size);
 		}
 	}
 
@@ -1462,8 +1488,15 @@ class ScrollBarCentre : public yuika::Widget
 		api.DrawRectangle(available_rect, yuika::DrawApi::SCROLL_BAR_BACKGROUND);
 	}
 
-	void SetScrollFactor(yuika::Vector factor)
+	void SetScroll(yuika::Event::Scroll s)
 	{
+		yuika::Vector factor = {};
+
+		if (s.content_size.x > s.view_size.x)
+			factor.x = (s.position.x * 100) / (s.content_size.x - s.view_size.x);
+		if (s.content_size.y > s.view_size.y)
+			factor.y = (s.position.y * 100) / (s.content_size.y - s.view_size.y);
+
 		switch (m_direction)
 		{
 		case yuika::Box::Direction::Horizontal: m_factor = factor.x; break;
@@ -1490,7 +1523,7 @@ yuika::ScrollBar::ScrollBar(Direction direction) : yuika::Box(direction)
 	}
 }
 
-void yuika::ScrollBar::SetScrollFactor(yuika::Vector factor)
+void yuika::ScrollBar::SetScroll(yuika::Event::Scroll scroll)
 {
-	dynamic_cast<ScrollBarCentre&>(GetChild(1)).SetScrollFactor(factor);
+	dynamic_cast<ScrollBarCentre&>(GetChild(1)).SetScroll(scroll);
 }
